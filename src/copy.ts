@@ -581,6 +581,9 @@ export const copy = {
      */
     back: 'Back',
     continueFree: 'Continue to Tsumiki Free',
+    // The way out for a new account, which has no Free to fall back to.
+    // Apple requires account deletion to stay reachable.
+    deleteAccount: 'Delete my account',
     restore: 'Restore',
     restoredNone: 'No earlier purchase found on this Apple ID.',
     failed: 'That did not go through. Nothing has been charged.',

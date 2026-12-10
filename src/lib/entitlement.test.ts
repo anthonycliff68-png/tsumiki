@@ -10,8 +10,10 @@ import {
   countsAsDue,
   decideAccess,
   expiryToMirror,
+  FREE_BEFORE,
   GRANDFATHERED_BEFORE,
   hasAccess,
+  mustSubscribe,
   TRIAL_DAYS,
 } from './entitlement.ts';
 
@@ -229,5 +231,27 @@ describe('what the server is told about a subscription', () => {
     // round trip through the Edge Function's comparison against now().
     const mirrored = expiryToMirror({ expirationDate: null }) as string;
     assert.ok(Date.parse(mirrored) > Date.now());
+  });
+});
+
+describe('no Free for new accounts', () => {
+  const before = new Date(Date.parse(FREE_BEFORE) - 1000).toISOString();
+
+  it('walls off an account made at the cutoff with no Pro', () => {
+    assert.equal(mustSubscribe({ state: 'locked' }, FREE_BEFORE), true);
+  });
+
+  it('leaves Free to an account made a second before it', () => {
+    assert.equal(mustSubscribe({ state: 'locked' }, before), false);
+  });
+
+  it('never walls off anyone with Pro', () => {
+    for (const a of [{ state: 'subscribed' }, { state: 'grandfathered' }, { state: 'trial', daysLeft: 1 }] as const) {
+      assert.equal(mustSubscribe(a, FREE_BEFORE), false);
+    }
+  });
+
+  it('lets them in when the date will not parse', () => {
+    assert.equal(mustSubscribe({ state: 'locked' }, 'not a date'), false);
   });
 });

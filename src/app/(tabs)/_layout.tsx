@@ -4,6 +4,7 @@ import { ActivityIndicator, View } from 'react-native';
 
 import { Dock, DockClearanceProvider } from '@/components/Dock';
 import { FirstRunPlans } from '@/components/FirstRunPlans';
+import { PaywallGate } from '@/components/PaywallGate';
 import { StatusBarScrim } from '@/components/StatusBarScrim';
 import { useAnchors } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -34,7 +35,7 @@ export default function TabsLayout() {
   if (settingUp) return <Redirect href="/setup" />;
 
   return (
-    <>
+    <PaywallGate>
       <FirstRunPlans />
       <DockClearanceProvider>
         <Tabs
@@ -56,7 +57,7 @@ export default function TabsLayout() {
             status bar and none of them handled it. */}
         <StatusBarScrim />
       </DockClearanceProvider>
-    </>
+    </PaywallGate>
   );
 }
 

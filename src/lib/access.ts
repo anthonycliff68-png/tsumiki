@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 
 import { useMyProfile } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { decideAccess, type Access } from '@/lib/entitlement';
+import { decideAccess, mustSubscribe, type Access } from '@/lib/entitlement';
 import {
   configurePurchases,
   currentOffering,
@@ -65,6 +65,18 @@ export function useAccess(): { access: Access; loading: boolean } {
     }),
     loading,
   };
+}
+
+/**
+ * A new account with no Pro, who gets the paywall and no Free behind it.
+ * False while anything is still loading: a wall that flashes up over someone
+ * who has paid is worse than one that arrives a moment late.
+ */
+export function useMustSubscribe(): boolean {
+  const { session } = useAuth();
+  const profile = useMyProfile(session?.user.id);
+  const { access, loading } = useAccess();
+  return !loading && Boolean(profile.data) && mustSubscribe(access, profile.data!.created_at);
 }
 
 /** The live offering, so the paywall shows App Store prices rather than ours. */

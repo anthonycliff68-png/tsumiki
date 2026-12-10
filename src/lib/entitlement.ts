@@ -171,6 +171,27 @@ export function decideAccess({
   return daysLeft > 0 ? { state: 'trial', daysLeft } : { state: 'locked' };
 }
 
+/**
+ * Accounts created from this moment on get no Free plan: without Pro, the
+ * paywall is the whole app. Everyone before it keeps Free for good.
+ *
+ * It is the minute the subscription-only build goes live on the App Store,
+ * Dec 11 2026, 12:00 PM ET, with the build released by hand at that time.
+ * Someone who signed up before it was given Free by the build they had, and
+ * taking it away on their next update is the bait and switch
+ * GRANDFATHERED_BEFORE exists to avoid. So the same rule applies: move it
+ * forward with an update if the release slips, never back.
+ */
+export const FREE_BEFORE = '2026-12-11T17:00:00.000Z';
+
+/** A new account with no Pro: the paywall, with nothing behind it. */
+export function mustSubscribe(access: Access, accountCreatedAt: string): boolean {
+  if (hasAccess(access)) return false;
+  const created = Date.parse(accountCreatedAt);
+  // An unreadable date is our bug, not theirs: they keep Free.
+  return !Number.isNaN(created) && created >= Date.parse(FREE_BEFORE);
+}
+
 /** Can they use the app at all? */
 export function hasAccess(access: Access): boolean {
   return access.state !== 'locked';

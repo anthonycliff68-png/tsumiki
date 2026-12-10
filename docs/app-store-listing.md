@@ -114,8 +114,10 @@ quickest way in.
 WHAT TO TRY
 1. Sign in with Apple.
 2. Setup asks for your wake and bed times, the moments of your day, a first
-   habit, the calendar and to-dos. It ends on the plans screen. Tap "Continue
-   to Tsumiki Free".
+   habit, the calendar and to-dos. It ends on the plans screen. A new account
+   needs a subscription to go further: start the three-day free trial on
+   Monthly or Yearly with a sandbox account. (Accounts made before 11 December
+   2026 keep a Free plan; new ones do not.)
 3. My Day shows habits, moments and to-dos on one timeline. Tap a habit to check
    it in. Press and hold anything to move it. Swipe sideways for Week and Month.
 4. The middle button in the dock adds a brain dump, to-do, habit or note.
@@ -123,8 +125,10 @@ WHAT TO TRY
 
 PRO
 Pro has three plans: monthly, yearly and the Lifetime in-app purchase submitted
-with this version. Buy one from You > Subscription with a sandbox account. Monthly and yearly carry a three-day free trial for an eligible Apple ID. It
-unlocks brain dump, crews, the calendar and unlimited habits and to-dos.
+with this version. A new account picks one at the end of setup with a sandbox
+account; Monthly and Yearly carry a three-day free trial for an eligible Apple
+ID. "Delete my account" is on the same screen, so it stays reachable without
+paying. Restore is in the top corner.
 
 BRAIN DUMP AND AI
 Brain dump (Pro) asks for consent the first time. It says what is sent to
@@ -220,9 +224,8 @@ Appended to the description, verbatim (current wording, updated for 1.2.3):
 
 ```
 SUBSCRIPTION
-Tsumiki is free to use: plan your day with up to 5 habits and 5 to-dos, and keep
-notes. Pro adds brain dump, crews, your calendar, and unlimited habits and
-to-dos.
+Tsumiki Pro is a subscription, and it starts with 3 days free: brain dump,
+crews, your calendar, and unlimited habits and to-dos.
 
 Pro is $3.99 a month, $29.99 a year, or $99.99 once for Lifetime. Monthly and yearly start with 3 days free for eligible Apple IDs. Payment is
 taken by your Apple Account at confirmation of purchase. Subscriptions renew
@@ -237,6 +240,13 @@ Privacy Policy: https://conjureapps.com/apps/tsumiki/privacy/
 The pricing and renewal sentences are not strictly what the rejection asked
 for; they are there because 3.1.2 also wants length, price and renewal terms
 disclosed, and a reviewer reading the page should not have to hunt for them.
+
+## Updated for subscription-only (11 December 2026)
+
+New accounts no longer get a Free plan: the description's first paragraph now
+says Pro is a subscription that starts with 3 days free. Paste the block above
+into App Store Connect with the build, and keep the 3-day introductory offer on
+Monthly and Yearly, since the description promises it.
 
 ## Updated for 1.2.3 (3 November 2026)
 

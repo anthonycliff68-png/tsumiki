@@ -38,6 +38,8 @@ type Props = {
   dismissLabel: string;
   /** False where the labelled way out is the only one, so nothing skips it unnamed. */
   closable?: boolean;
+  /** False for a new account, which has no Free plan, so "Free has 5" means nothing. */
+  free?: boolean;
   /**
    * The trial this Apple ID would actually get on each plan, from StoreKit. Null
    * means they are charged straight away — because they have used their one
@@ -59,10 +61,11 @@ type Props = {
  * One look in both themes: it sits on a photograph, so its colours are the
  * dark palette's whatever the app is set to.
  *
- * "Delete my account" lives on You. It used to be here because this screen
- * could be a wall; nobody is locked out any more, so You is always reachable.
+ * For people on Free it is never a wall, and "Delete my account" lives on You.
+ * A new account with no Pro meets it as a wall (PaywallGate), and there the
+ * line at the bottom is "Delete my account", because You is behind it.
  */
-export function Paywall({ access, offering, busy, error, onSubscribe, onRestore, onDismiss, dismissLabel, closable = true, trial }: Props) {
+export function Paywall({ access, offering, busy, error, onSubscribe, onRestore, onDismiss, dismissLabel, closable = true, free = true, trial }: Props) {
   const insets = useSafeAreaInsets();
   const [plan, setPlan] = useState<Plan>('annual');
 
@@ -139,7 +142,7 @@ export function Paywall({ access, offering, busy, error, onSubscribe, onRestore,
                 <Path d="M4 10.5l4 4 8-9" fill="none" stroke={habitColors[1]} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
               </Svg>
               <Text style={s.featText}>{f.title}</Text>
-              {f.note !== '' && <Text style={s.featNote}>{f.note}</Text>}
+              {free && f.note !== '' && <Text style={s.featNote}>{f.note}</Text>}
             </View>
           ))}
         </View>

@@ -6,7 +6,7 @@ import { goBack } from '@/lib/back';
 import { PLANS_OFFERED } from '@/components/FirstRunPlans';
 import { Paywall } from '@/components/Paywall';
 import { copy } from '@/copy';
-import { useAccess, useOffering, useTrialOffer } from '@/lib/access';
+import { useAccess, useMustSubscribe, useOffering, useTrialOffer } from '@/lib/access';
 import { hasAccess } from '@/lib/entitlement';
 import { usePaywallActions } from '@/lib/paywallActions';
 
@@ -27,6 +27,9 @@ export default function PlansScreen() {
   // "Continue to Tsumiki Free" away from somebody who is on Free.
   const isPro = !loading && hasAccess(access);
   const offeringFree = first === '1' && !isPro;
+  // A new account has no Free to continue to. Setting up hands over here, so
+  // this screen is their wall before PaywallGate is.
+  const gated = useMustSubscribe();
 
   // Seeing it here is being offered it. Without this the tabs would push the
   // same screen again the moment setting up finished, which is the thing this
@@ -72,10 +75,12 @@ export default function PlansScreen() {
           if (found) leave();
         });
       }}
-      // Always a way out: there is no wall behind this any more, only Free.
-      dismissLabel={isPro ? copy.paywall.back : copy.paywall.continueFree}
-      closable={!offeringFree}
-      onDismiss={leave}
+      // People on Free always have a way out. A new account's only one is
+      // deleting it, which Apple requires to stay reachable.
+      dismissLabel={gated ? copy.paywall.deleteAccount : isPro ? copy.paywall.back : copy.paywall.continueFree}
+      closable={!offeringFree && !gated}
+      free={!gated}
+      onDismiss={gated ? () => router.push('/delete-account') : leave}
     />
   );
 }
