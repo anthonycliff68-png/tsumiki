@@ -555,6 +555,8 @@ export const copy = {
     pro: 'Pro',
 
     subscribe: 'Subscribe',
+    // Inside the button, under Subscribe, only when StoreKit says this Apple ID gets it.
+    trialBadge: (days: number) => `Includes a ${days}-day free trial`,
     // Only ever shown when StoreKit has confirmed this Apple ID is eligible.
     // An introductory offer is one per Apple ID per subscription group, for
     // ever, so a returning customer is charged at once and is not told otherwise.

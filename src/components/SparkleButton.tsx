@@ -2,13 +2,13 @@ import { Pressable, Text } from 'react-native';
 
 import { copy } from '@/copy';
 import { useTheme } from '@/lib/appearance';
-import { openBrainDump, useIsPro } from '@/lib/pro';
+import { openBrainDump, useIsProKnown } from '@/lib/pro';
 import { habitColors } from '@/theme';
 
 /** ✦ at the top right of every tab: the brain dump, one tap from anywhere. */
 export function SparkleButton() {
   const colors = useTheme();
-  const isPro = useIsPro();
+  const isPro = useIsProKnown();
   return (
     <Pressable
       accessibilityRole="button"

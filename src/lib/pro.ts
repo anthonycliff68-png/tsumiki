@@ -20,6 +20,16 @@ export function useIsPro(): boolean {
   return hasAccess(useAccess().access);
 }
 
+/**
+ * Pro, but only once we actually know. useAccess lets everyone in while it is
+ * still checking, which is right for someone's own habits and wrong for brain
+ * dump: the server says no, and a Free account got an error instead of the paywall.
+ */
+export function useIsProKnown(): boolean {
+  const { access, loading } = useAccess();
+  return !loading && hasAccess(access);
+}
+
 /** Every limit leads here, and says nothing else. The paywall explains. */
 export const showUpgrade = () => router.push('/plans');
 

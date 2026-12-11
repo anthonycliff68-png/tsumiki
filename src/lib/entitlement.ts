@@ -71,10 +71,13 @@ export const TRIAL_DAYS = 3;
  * who cannot approve a subscription they are unable to open. /plans exists so
  * that is no longer load-bearing, but the trap is easy to walk back into.
  *
+ * Moved to 11 December 2026 by Anthony's call: everyone who signed up before
+ * the trial moved to Apple keeps Pro, brain dump included.
+ *
  * The mirror of this constant lives in supabase/functions/_shared/access.ts
  * and must move at the same time.
  */
-export const GRANDFATHERED_BEFORE = '2026-10-09T14:48:00.000Z';
+export const GRANDFATHERED_BEFORE = '2026-12-11T16:05:00.000Z';
 
 /**
  * An entitlement that is active and never runs out.

@@ -180,13 +180,14 @@ export function Paywall({ access, offering, busy, error, onSubscribe, onRestore,
       <View style={[s.footer, { paddingBottom: Math.max(insets.bottom - 18, spacing.md) }]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${cta}, ${price} ${per}`}
+          accessibilityLabel={`${cta}, ${planTrial ? `${copy.paywall.trialBadge(planTrial.days)}, ` : ''}${price} ${per}`}
           accessibilityState={{ busy, disabled: busy }}
           disabled={busy}
           onPress={() => onSubscribe(chosen, plan)}
           style={({ pressed }) => [s.cta, (pressed || busy) && s.dim]}
         >
           <Text style={s.ctaLabel}>{busy ? copy.paywall.subscribing : cta}</Text>
+          {!busy && planTrial && <Text style={s.ctaTrial}>{copy.paywall.trialBadge(planTrial.days)}</Text>}
         </Pressable>
 
         {/* Apple requires the length, the price that follows and the renewal
@@ -288,6 +289,7 @@ const s = StyleSheet.create({
   cta: { height: 56, marginTop: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: habitColors[5] },
   dim: { opacity: 0.7 },
   ctaLabel: { fontFamily: fonts.bodyBold, fontSize: 16.5, letterSpacing: 0.6, color: '#FFFFFF' },
+  ctaTrial: { fontFamily: fonts.bodyMedium, fontSize: 12.5, color: '#FFFFFF', opacity: 0.85, marginTop: 1 },
   terms: { fontFamily: fonts.body, fontSize: 12, lineHeight: 17, color: c.textFaint, textAlign: 'center', marginTop: 9 },
   error: { fontFamily: fonts.bodyMedium, fontSize: 14, color: habitColors[1], textAlign: 'center', marginTop: 12 },
   link: { alignSelf: 'center', paddingVertical: 6 },

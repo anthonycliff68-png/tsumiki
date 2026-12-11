@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CloseIcon } from '@/components/icons';
 import { copy } from '@/copy';
 import { useStyles, useTheme } from '@/lib/appearance';
-import { openBrainDump, useIsPro } from '@/lib/pro';
+import { openBrainDump, useIsProKnown } from '@/lib/pro';
 import { alpha, display, fonts, habitColors, radii, spacing, type Palette } from '@/theme';
 
 /** Brain dump, then the three tiles under it. */
@@ -21,7 +21,7 @@ export function PlusBlocks({ blocks }: { blocks: string[] }) {
   const styles = useStyles(makeStyles);
   const colors = useTheme();
   const insets = useSafeAreaInsets();
-  const isPro = useIsPro();
+  const isPro = useIsProKnown();
   const [open, setOpen] = useState(false);
   const rise = useRef(Array.from({ length: PIECES }, () => new Animated.Value(0))).current;
 

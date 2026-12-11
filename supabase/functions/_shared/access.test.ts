@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 
 import { GRANDFATHERED_BEFORE, isLocked, TRIAL_DAYS } from './access.ts';
 
-const NOW = new Date('2026-12-01T12:00:00.000Z');
+const NOW = new Date('2027-12-01T12:00:00.000Z');
 const daysBefore = (n: number) =>
   new Date(NOW.getTime() - n * 86_400_000).toISOString();
 

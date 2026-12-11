@@ -22,14 +22,14 @@ import {
  * If GRANDFATHERED_BEFORE moves, this has to move with it — which is what
  * these tests will tell you, loudly, the moment it does not.
  */
-const AFTER = '2026-11-15T09:00:00.000Z';
+const AFTER = '2027-11-15T09:00:00.000Z';
 const at = (iso: string) => new Date(iso);
 
 /**
  * Days and minutes measured from the moment the account was made, rather than
  * written out as dates. TRIAL_DAYS is meant to be tuned — it went from 7 to 3
  * the first time anyone thought about pricing — and a test that hardcodes
- * "2026-11-21" fails for that change without saying anything true about the
+ * "2027-11-21" fails for that change without saying anything true about the
  * rule it is supposed to be guarding.
  */
 const after = (days: number, minutes = 0) =>
@@ -38,13 +38,13 @@ const after = (days: number, minutes = 0) =>
 describe('paying', () => {
   it('beats everything else, so a new subscriber is never called a trialist', () => {
     assert.deepEqual(
-      decideAccess({ accountCreatedAt: AFTER, subscribed: true, now: at('2026-11-30T09:00:00.000Z') }),
+      decideAccess({ accountCreatedAt: AFTER, subscribed: true, now: at('2027-11-30T09:00:00.000Z') }),
       { state: 'subscribed' },
     );
   });
 
   it('rescues someone whose trial has already run out', () => {
-    const a = decideAccess({ accountCreatedAt: AFTER, subscribed: true, now: at('2026-12-25T09:00:00.000Z') });
+    const a = decideAccess({ accountCreatedAt: AFTER, subscribed: true, now: at('2027-12-25T09:00:00.000Z') });
     assert.equal(a.state, 'subscribed');
     assert.equal(hasAccess(a), true);
   });
@@ -172,14 +172,14 @@ describe('clocks and data that cannot be trusted', () => {
   });
 
   it('does not punish a device whose clock is set in the past', () => {
-    const a = decideAccess({ accountCreatedAt: AFTER, trialStartedAt: AFTER, subscribed: false, now: at('2026-11-10T09:00:00.000Z') });
+    const a = decideAccess({ accountCreatedAt: AFTER, trialStartedAt: AFTER, subscribed: false, now: at('2027-11-10T09:00:00.000Z') });
     assert.deepEqual(a, { state: 'trial', daysLeft: TRIAL_DAYS });
   });
 });
 
 describe('what a lapsed member does to their crew', () => {
   it('stops owing the crew a check-in once locked out', () => {
-    const locked = decideAccess({ accountCreatedAt: AFTER, trialStartedAt: AFTER, subscribed: false, now: at('2026-11-30T09:00:00.000Z') });
+    const locked = decideAccess({ accountCreatedAt: AFTER, trialStartedAt: AFTER, subscribed: false, now: at('2027-11-30T09:00:00.000Z') });
     assert.equal(locked.state, 'locked');
     assert.equal(countsAsDue(locked), false);
   });
