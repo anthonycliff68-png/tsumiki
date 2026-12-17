@@ -86,7 +86,7 @@ export default function ResetPasswordScreen() {
 
       // Already signed in by the exchange above, so there is nowhere to send
       // them but in.
-      router.replace('/');
+      router.replace('/my-day');
     } catch (e) {
       setError(messageFrom(e, copy.reset.failed));
     } finally {

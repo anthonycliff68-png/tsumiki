@@ -3,7 +3,6 @@ import { ScrollView, Text, View, type StyleProp, type TextStyle } from 'react-na
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Bleed } from '@/components/Bleed';
-import { useDockClearance } from '@/components/Dock';
 import { useStyles, useTheme } from '@/lib/appearance';
 import { alpha, display, fonts, spacing, type Palette } from '@/theme';
 
@@ -16,11 +15,11 @@ type Props = {
 };
 
 /** Dark ground + colour bleed + room for the floating dock. Every tab uses it. */
-export function Screen({ color, underDock = true, children }: Props) {
+export function Screen({ color, children }: Props) {
   const styles = useStyles(makeStyles);
   const insets = useSafeAreaInsets();
-  const dockClearance = useDockClearance();
-  const clearance = underDock ? dockClearance : insets.bottom + spacing.xxl;
+  // The old dock is gone (Frost tabs don't use Screen); every caller passes underDock={false}.
+  const clearance = insets.bottom + spacing.xxl;
 
   return (
     <View style={styles.root}>

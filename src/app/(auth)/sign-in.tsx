@@ -1,16 +1,12 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, type TextInputProps, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BrandMark } from '@/components/BrandHeader';
-import { PrimaryButton, TextButton } from '@/components/Button';
-import { Field } from '@/components/Field';
-import { Body, Stub } from '@/components/Screen';
-import { PhotoBackdrop } from '@/components/WelcomePage';
-import { useStyles } from '@/lib/appearance';
+import { PRIVACY_URL, TERMS_URL } from '@/constants/brand';
 import { copy } from '@/copy';
+import { OB_BLUE, OB_INK, OB_MUTED, ObCta, ObGlow, ObIntroDemo, ObPop, Sky } from '@/frost/ui';
 import { useAuth } from '@/lib/auth';
 import {
   CODE_MAX,
@@ -21,7 +17,6 @@ import {
   RESEND_COOLDOWN_SECONDS,
 } from '@/lib/otp.ts';
 import { isSupabaseConfigured } from '@/lib/supabase';
-import { display, fonts, spacing, type Palette } from '@/theme';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -33,7 +28,6 @@ function sayWhy(message: string): string {
 }
 
 export default function SignInScreen() {
-  const styles = useStyles(makeStyles);
   const insets = useSafeAreaInsets();
   const { signInWithEmail, verifyEmailCode, signInWithApple, signInWithPassword } = useAuth();
   // Both are the same sign-in underneath: a new account is made on first use.
@@ -202,287 +196,126 @@ export default function SignInScreen() {
     }
   };
 
+  // A text field on the white sheet.
+  const input = (label: string, props: TextInputProps) => (
+    <View style={{ gap: 6 }}>
+      <Text style={st.label}>{label}</Text>
+      <TextInput placeholderTextColor="#9AA0AC" {...props} style={[st.input, props.style]} />
+    </View>
+  );
+  const link = (label: string, onPress: () => void, disabled = false) => (
+    <Pressable accessibilityRole="button" onPress={onPress} disabled={disabled} hitSlop={8} style={({ pressed }) => [st.linkBtn, (pressed || disabled) && { opacity: 0.5 }]}>
+      <Text style={st.link}>{label}</Text>
+    </Pressable>
+  );
+  const typing = showEmail || sentTo !== null;
+
+  // Frost (Dec 16 sim): the blocks on the photo, the choice on a white sheet. Same sign-in calls as before.
   return (
-    <View style={styles.root}>
-      <PhotoBackdrop />
-      <KeyboardAvoidingView behavior="padding" style={styles.avoid}>
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={[
-            styles.page,
-            { paddingTop: insets.top + spacing.lg, paddingBottom: Math.max(insets.bottom, spacing.lg) },
-          ]}
-        >
-      <View style={styles.top}>
-        {/* The headline already says the name. */}
-        <BrandMark large markOnly />
-        <Text style={[display(60, 56), styles.word]}>{firstTime ? copy.auth.headline : copy.auth.headlineBack}</Text>
-      </View>
+    <View style={{ flex: 1 }}>
+      <StatusBar barStyle="light-content" />
+      <Sky />
+      <ObGlow color={OB_BLUE} />
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top }}>
+          <View style={{ flex: 1, justifyContent: 'center', minHeight: typing ? 40 : 260 }}>{!typing && <ObIntroDemo small />}</View>
+          <ObPop delay={150} from={80} style={[st.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 10 }]}>
+            <View style={st.grabber} />
+            <Text style={st.title}>{firstTime ? 'Start your plan' : 'Welcome back'}</Text>
+            <Text style={st.sub}>{firstTime ? 'Sign in so your plan is saved and here tomorrow.' : 'Sign in to pick up your day.'}</Text>
 
-      <View>
+            {!isSupabaseConfigured ? (
+              <Text style={st.sub}>{copy.auth.notConfigured}</Text>
+            ) : sentTo ? (
+              <View style={st.form}>
+                <Text style={st.body}>{copy.auth.codeSent(sentTo)}</Text>
+                {input(copy.auth.codeLabel, {
+                  placeholder: copy.auth.codePlaceholder, value: code, onChangeText: onCodeChange, autoFocus: true, autoComplete: 'one-time-code',
+                  textContentType: 'oneTimeCode', inputMode: 'numeric', keyboardType: 'number-pad', returnKeyType: 'go', maxLength: CODE_MAX,
+                  onSubmitEditing: () => void submitCode(code), editable: !busy, style: st.code,
+                })}
+                <ObCta label={busy ? copy.auth.verifying : copy.auth.verify} disabled={busy} onPress={() => void submitCode(code)} />
+                <Text style={st.hint}>{copy.auth.linkAlsoWorks}</Text>
+                {link(cooldown > 0 ? copy.auth.resendIn(cooldown) : copy.auth.resend, resend, cooldown > 0 || busy)}
+                {link(copy.auth.useAnotherEmail, () => { setSentTo(null); setEmail(''); setCode(''); setError(null); setNotice(null); })}
+              </View>
+            ) : (
+              <View style={st.form}>
+                {appleAvailable && !showEmail && (
+                  <AppleAuthentication.AppleAuthenticationButton
+                    key={firstTime ? 'up' : 'in'}
+                    buttonType={firstTime ? AppleAuthentication.AppleAuthenticationButtonType.SIGN_UP : AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+                    buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                    cornerRadius={28}
+                    style={{ height: 56 }}
+                    onPress={signInApple}
+                  />
+                )}
+                {!showEmail && (
+                  <ObCta label={firstTime ? 'Continue with email' : copy.auth.emailMeCode} bg="#FFFFFF" fg={OB_INK} onPress={() => setEmailChosen(true)} style={{ borderWidth: 1.5, borderColor: '#D5D9E1' }} />
+                )}
+                {!showEmail && !firstTime && link(copy.auth.useMyPassword, () => { setWithPassword(true); setEmailChosen(true); })}
 
-      {!isSupabaseConfigured ? (
-        <Stub>{copy.auth.notConfigured}</Stub>
-      ) : sentTo ? (
-        <View style={styles.form}>
-          <Body>{copy.auth.codeSent(sentTo)}</Body>
+                {showEmail && (
+                  <>
+                    {input(copy.auth.emailLabel, {
+                      placeholder: copy.auth.emailPlaceholder, value: email, onChangeText: setEmail, autoCapitalize: 'none', autoComplete: 'email',
+                      autoCorrect: false, inputMode: 'email', keyboardType: 'email-address', returnKeyType: 'go', onSubmitEditing: sendLink, editable: !busy, autoFocus: emailChosen,
+                    })}
+                    {withPassword && !firstTime && input(copy.auth.passwordLabel, {
+                      placeholder: copy.auth.passwordPlaceholder, value: password, onChangeText: setPassword, secureTextEntry: true, autoCapitalize: 'none',
+                      autoComplete: 'current-password', textContentType: 'password', returnKeyType: 'go', onSubmitEditing: signInPassword, editable: !busy,
+                    })}
+                    <ObCta
+                      label={withPassword && !firstTime ? (busy ? copy.auth.verifying : copy.auth.signIn) : busy ? copy.auth.sending : copy.auth.sendLink}
+                      disabled={busy}
+                      onPress={withPassword && !firstTime ? signInPassword : sendLink}
+                    />
+                    {/* Quiet on purpose: a password is only a way back into an account that already has one. */}
+                    {!firstTime && link(withPassword ? copy.auth.useCode : copy.auth.usePassword, () => { setWithPassword(!withPassword); setPassword(''); setError(null); }, busy)}
+                    {withPassword && !firstTime && link(copy.auth.forgotPassword, () => router.push('/reset-password'), busy)}
+                    {appleAvailable && link('Back', () => { setEmailChosen(false); setWithPassword(false); setError(null); }, busy)}
+                  </>
+                )}
+              </View>
+            )}
 
-          <Field
-            label={copy.auth.codeLabel}
-            placeholder={copy.auth.codePlaceholder}
-            value={code}
-            onChangeText={onCodeChange}
-            autoFocus
-            autoComplete="one-time-code"
-            textContentType="oneTimeCode"
-            inputMode="numeric"
-            keyboardType="number-pad"
-            returnKeyType="go"
-            maxLength={CODE_MAX}
-            onSubmitEditing={() => void submitCode(code)}
-            editable={!busy}
-            style={styles.code}
-          />
+            {notice && !error && <Text style={st.notice} accessibilityLiveRegion="polite">{notice}</Text>}
+            {error && <Text style={st.error} accessibilityLiveRegion="polite">{error}</Text>}
 
-          <PrimaryButton
-            label={busy ? copy.auth.verifying : copy.auth.verify}
-            onPress={() => void submitCode(code)}
-            busy={busy}
-          />
-
-          <Text style={styles.hint}>{copy.auth.linkAlsoWorks}</Text>
-
-          <TextButton
-            label={cooldown > 0 ? copy.auth.resendIn(cooldown) : copy.auth.resend}
-            onPress={resend}
-            disabled={cooldown > 0 || busy}
-          />
-          <TextButton
-            label={copy.auth.useAnotherEmail}
-            onPress={() => {
-              setSentTo(null);
-              setEmail('');
-              setCode('');
-              setError(null);
-              setNotice(null);
-            }}
-          />
-        </View>
-      ) : (
-        <View style={styles.form}>
-          {firstTime && <Text style={styles.question}>{copy.auth.firstTime}</Text>}
-          {appleAvailable && (
-            <AppleAuthentication.AppleAuthenticationButton
-              key={firstTime ? 'up' : 'in'}
-              buttonType={
-                firstTime
-                  ? AppleAuthentication.AppleAuthenticationButtonType.SIGN_UP
-                  : AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN
-              }
-              buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.WHITE}
-              cornerRadius={999}
-              style={styles.apple}
-              onPress={signInApple}
-            />
-          )}
-
-          {!showEmail && firstTime && (
-            <TextButton label={copy.auth.useEmail} onPress={() => setEmailChosen(true)} />
-          )}
-
-          {/* Coming back: every way in is one tap, and nothing to type until one is picked. */}
-          {!showEmail && !firstTime && (
-            <>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setEmailChosen(true)}
-                style={({ pressed }) => [styles.ghost, pressed && styles.pressed]}
-              >
-                <Text style={styles.ghostLabel}>{copy.auth.emailMeCode}</Text>
+            {!sentTo && isSupabaseConfigured && (
+              <Pressable accessibilityRole="button" hitSlop={8} style={{ alignSelf: 'center', paddingTop: 16 }}
+                onPress={() => { setFirstTime(!firstTime); setEmailChosen(false); setWithPassword(false); setPassword(''); setError(null); }}>
+                <Text style={st.switchAsk}>{firstTime ? copy.auth.alreadyUser : copy.auth.firstTime} <Text style={st.switchGo}>{firstTime ? copy.auth.signInHere : copy.auth.startHere}</Text></Text>
               </Pressable>
-              <TextButton
-                label={copy.auth.useMyPassword}
-                onPress={() => {
-                  setWithPassword(true);
-                  setEmailChosen(true);
-                }}
-              />
-            </>
-          )}
-
-          {showEmail && (
-            <>
-          <Field
-            label={copy.auth.emailLabel}
-            placeholder={copy.auth.emailPlaceholder}
-            value={email}
-            onChangeText={setEmail}
-            autoCapitalize="none"
-            autoComplete="email"
-            autoCorrect={false}
-            inputMode="email"
-            keyboardType="email-address"
-            returnKeyType="go"
-            onSubmitEditing={sendLink}
-            editable={!busy}
-            autoFocus={emailChosen}
-          />
-          {withPassword && !firstTime && (
-            <Field
-              label={copy.auth.passwordLabel}
-              placeholder={copy.auth.passwordPlaceholder}
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-              autoCapitalize="none"
-              autoComplete="current-password"
-              textContentType="password"
-              returnKeyType="go"
-              onSubmitEditing={signInPassword}
-              editable={!busy}
-            />
-          )}
-
-          <PrimaryButton
-            label={
-              withPassword && !firstTime
-                ? busy
-                  ? copy.auth.verifying
-                  : copy.auth.signIn
-                : busy
-                  ? copy.auth.sending
-                  : copy.auth.sendLink
-            }
-            onPress={withPassword && !firstTime ? signInPassword : sendLink}
-            busy={busy}
-          />
-
-          {/* Quiet on purpose: no one is offered a password, and no one can
-              make one here. It is a way in for an account that already has
-              one. */}
-          {!firstTime && (
-            <TextButton
-              label={withPassword ? copy.auth.useCode : copy.auth.usePassword}
-              onPress={() => {
-                setWithPassword(!withPassword);
-                setPassword('');
-                setError(null);
-              }}
-              disabled={busy}
-            />
-          )}
-
-          {/* Only alongside the password field. Offering a reset to somebody
-              who signs in with a code is offering to fix something they do
-              not use, and the code they already asked for is the faster way
-              in anyway. */}
-          {withPassword && !firstTime && (
-            <TextButton
-              label={copy.auth.forgotPassword}
-              onPress={() => router.push('/reset-password')}
-              disabled={busy}
-            />
-          )}
-            </>
-          )}
-        </View>
-      )}
-
-      {notice && !error && (
-        <Text style={styles.notice} accessibilityLiveRegion="polite">
-          {notice}
-        </Text>
-      )}
-
-      {error && (
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {error}
-        </Text>
-      )}
-      </View>
-
-      {!sentTo && isSupabaseConfigured && (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => {
-            setFirstTime(!firstTime);
-            setEmailChosen(false);
-            setWithPassword(false);
-            setPassword('');
-            setError(null);
-          }}
-          hitSlop={8}
-          style={({ pressed }) => [styles.switch, pressed && styles.pressed]}
-        >
-          <Text style={styles.switchAsk}>
-            {firstTime ? copy.auth.alreadyUser : copy.auth.firstTime}{' '}
-            <Text style={styles.switchGo}>{firstTime ? copy.auth.signInHere : copy.auth.startHere}</Text>
-          </Text>
-        </Pressable>
-      )}
+            )}
+            <Text style={st.fine}>
+              By continuing you agree to the <Text style={st.fineLink} onPress={() => void Linking.openURL(TERMS_URL)}>Terms</Text> and <Text style={st.fineLink} onPress={() => void Linking.openURL(PRIVACY_URL)}>Privacy Policy</Text>.
+            </Text>
+          </ObPop>
         </ScrollView>
       </KeyboardAvoidingView>
     </View>
   );
 }
 
-const makeStyles = (colors: Palette) => ({
-  root: { flex: 1, backgroundColor: colors.bg, overflow: 'hidden' },
-  avoid: { flex: 1 },
-  page: { flexGrow: 1, gap: spacing.lg, paddingHorizontal: spacing.xl },
-  top: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.xl },
-  word: { color: colors.text, textAlign: 'center' },
-  question: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 12,
-    letterSpacing: 1.5,
-    textTransform: 'uppercase',
-    textAlign: 'center',
-    color: colors.textMuted,
-  },
-  switch: { alignSelf: 'center', paddingVertical: spacing.sm },
-  switchAsk: { fontFamily: fonts.body, fontSize: 15, color: colors.textMuted, textAlign: 'center' },
-  switchGo: { fontFamily: fonts.bodyBold, color: colors.text },
-  pressed: { opacity: 0.75 },
-  form: {
-    gap: spacing.md,
-    paddingTop: spacing.lg,
-  },
-  code: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 28,
-    letterSpacing: 10,
-    textAlign: 'center',
-  },
-  hint: {
-    fontFamily: fonts.body,
-    fontSize: 13,
-    color: colors.textFaint,
-    textAlign: 'center',
-  },
-  notice: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 14,
-    color: colors.textMuted,
-    paddingTop: spacing.md,
-  },
-  apple: {
-    height: 58,
-  },
-  ghost: {
-    height: 58,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 29,
-    borderWidth: 1.5,
-    borderColor: 'rgba(244,241,236,0.4)',
-  },
-  ghostLabel: { fontFamily: fonts.bodyBold, fontSize: 16, color: colors.text },
-  error: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 14,
-    lineHeight: 21,
-    color: '#E8552B',
-  },
-}) as const;
+const st = StyleSheet.create({
+  sheet: { backgroundColor: '#F4F6FA', borderTopLeftRadius: 32, borderTopRightRadius: 32, paddingHorizontal: 24, paddingTop: 10 },
+  grabber: { width: 40, height: 5, borderRadius: 3, backgroundColor: '#D5D9E1', alignSelf: 'center', marginBottom: 18 },
+  title: { fontSize: 32, lineHeight: 38, fontWeight: '800', letterSpacing: -0.6, color: OB_INK, textAlign: 'center' },
+  sub: { fontSize: 16, lineHeight: 22, fontWeight: '500', color: OB_MUTED, textAlign: 'center', marginTop: 8, marginBottom: 20 },
+  form: { gap: 12 },
+  body: { fontSize: 15, lineHeight: 21, color: OB_INK },
+  label: { fontSize: 13, fontWeight: '700', color: OB_MUTED, marginLeft: 4 },
+  input: { height: 52, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#E3E6EC', paddingHorizontal: 16, fontSize: 17, color: OB_INK },
+  code: { fontSize: 26, fontWeight: '700', letterSpacing: 10, textAlign: 'center' },
+  hint: { fontSize: 13, color: '#8A90A0', textAlign: 'center' },
+  linkBtn: { alignSelf: 'center', paddingVertical: 4 },
+  link: { fontSize: 15, fontWeight: '700', color: OB_BLUE },
+  notice: { fontSize: 14, lineHeight: 20, color: OB_MUTED, textAlign: 'center', marginTop: 12 },
+  error: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: '#D92D20', textAlign: 'center', marginTop: 12 },
+  switchAsk: { fontSize: 15, color: OB_MUTED, textAlign: 'center' },
+  switchGo: { fontWeight: '800', color: OB_INK },
+  fine: { fontSize: 12, lineHeight: 17, color: '#8A90A0', textAlign: 'center', marginTop: 14 },
+  fineLink: { fontWeight: '700', color: OB_MUTED },
+});

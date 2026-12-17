@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { byOpened, groupByDay, openedLabel, openedSections, parseNoteBody, splitCapture } from './notes.ts';
+import { bodyToParts, byOpened, groupByDay, openedLabel, openedSections, parseNoteBody, partsToBody, splitCapture } from './notes.ts';
 
 describe('parseNoteBody', () => {
   it('draws headings and bullets', () => {
@@ -100,5 +100,15 @@ describe('openedSections', () => {
       openedSections(notes, opened, now).map((s) => [s.section, s.notes.map((n) => n.id)]),
       [['today', ['ahead', 'now']], ['week', ['sun']], ['earlier', ['lastSat']]],
     );
+  });
+});
+
+describe('note parts', () => {
+  it('round-trips headings and their text', () => {
+    const parts = [{ h: 'Packing', b: 'boxes\ntape' }, { h: 'Call', b: 'movers' }];
+    assert.deepEqual(bodyToParts(partsToBody(parts)), parts);
+  });
+  it('reads an old plain body as one part with no heading', () => {
+    assert.deepEqual(bodyToParts('buy milk\nbread'), [{ h: '', b: 'buy milk\nbread' }]);
   });
 });

@@ -98,3 +98,25 @@ export function splitCapture(text: string): { title: string; body: string } {
   const [first = '', ...rest] = text.trim().split('\n');
   return { title: first.trim(), body: rest.join('\n').trim() };
 }
+
+export type NotePart = { h: string; b: string };
+
+/** A Frost note's parts as a body: each heading on its own "## " line, its text under it. */
+export function partsToBody(parts: NotePart[]): string {
+  return parts
+    .filter((p) => p.h.trim() || p.b.trim())
+    .map((p) => (p.h.trim() ? `## ${p.h.trim()}\n${p.b.trim()}` : p.b.trim()))
+    .join('\n\n')
+    .trim();
+}
+
+/** A body back to parts: a "## " line starts a part; text before any heading is a part with no heading. */
+export function bodyToParts(body: string): NotePart[] {
+  const parts: NotePart[] = [];
+  for (const line of body.split('\n')) {
+    if (line.trim().startsWith('## ')) parts.push({ h: line.trim().slice(3).trim(), b: '' });
+    else if (parts.length) parts[parts.length - 1]!.b += (parts[parts.length - 1]!.b ? '\n' : '') + line;
+    else parts.push({ h: '', b: line });
+  }
+  return parts.map((p) => ({ h: p.h, b: p.b.trim() })).filter((p) => p.h || p.b);
+}

@@ -1182,9 +1182,11 @@ export function useCrewStatuses(crewId: string | undefined) {
 export function useUpdateProfile(userId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (patch: { displayName?: string; avatarColor?: string; avatarEmoji?: string }) => {
+    mutationFn: async (patch: { displayName?: string; avatarColor?: string; avatarEmoji?: string; quietStart?: string; quietEnd?: string }) => {
       if (!userId) throw new Error('Not signed in.');
-      const row: { display_name?: string; avatar_color?: string; avatar_emoji?: string } = {};
+      const row: { display_name?: string; avatar_color?: string; avatar_emoji?: string; quiet_start?: string; quiet_end?: string } = {};
+      if (patch.quietStart !== undefined) row.quiet_start = patch.quietStart;
+      if (patch.quietEnd !== undefined) row.quiet_end = patch.quietEnd;
       if (patch.displayName !== undefined) row.display_name = patch.displayName.trim();
       if (patch.avatarColor !== undefined) row.avatar_color = patch.avatarColor;
       if (patch.avatarEmoji !== undefined) row.avatar_emoji = patch.avatarEmoji;
@@ -1569,21 +1571,27 @@ export function useHabitHistory(userId: string | undefined) {
 }
 
 /**
- * Wipe every check-in. The habits and the routine stay; only the history goes.
- * There is no undo, so the screen asks twice.
+ * "Delete my data": goals, projects, habits, to-dos, notes and every check-in.
+ * The account, its moments and its crews stay. Crew habits keep existing for the
+ * others; only your own schedule on them goes. There is no undo, so the screen asks first.
  */
 export function useResetHistory(userId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async () => {
       if (!userId) throw new Error('Not signed in.');
-      const { error } = await supabase.from('checkins').delete().eq('user_id', userId);
+      // Children first, so nothing is left pointing at a row that is gone.
+      for (const table of ['checkins', 'goal_logs', 'habit_skips', 'habit_moves', 'habit_schedules', 'todos', 'notes', 'note_folders', 'goals'] as const) {
+        const { error } = await supabase.from(table).delete().eq('user_id', userId);
+        if (error) throw error;
+      }
+      const { error } = await supabase.from('habits').delete().eq('owner_id', userId).is('crew_id', null);
       if (error) throw error;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['history'] });
-      void queryClient.invalidateQueries({ queryKey: ['today'] });
-      void queryClient.invalidateQueries({ queryKey: ['crew'] });
+    onSettled: () => {
+      for (const key of ['frost', 'history', 'today', 'crew', 'notes', 'noteFolders', 'habits', 'todos']) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
     },
   });
 }
@@ -1890,6 +1898,21 @@ export function useCreateFolder(userId: string | undefined) {
   });
 }
 
+/** The folder goes; its notes stay, with no folder (folder_id is on delete set null). */
+export function useDeleteFolder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.from('note_folders').delete().eq('id', id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['noteFolders'] });
+      void queryClient.invalidateQueries({ queryKey: ['notes'] });
+    },
+  });
+}
+
 export function useRenameFolder() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -2041,7 +2064,7 @@ export function useAddFromDump(userId: string | undefined) {
       return { folders: [...new Set(ticked.filter((r) => r.kind === 'note').map((r) => r.folder ?? copy.notes.inbox))] };
     },
     onSuccess: () => {
-      for (const key of ['todos', 'notes', 'noteFolders', 'habits', 'today']) {
+      for (const key of ['frost', 'todos', 'notes', 'noteFolders', 'habits', 'today']) {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
       if (userId) void askForReview(userId, 'dump');

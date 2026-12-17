@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 
 import {
   deliverableAt,
+  dueOn,
   isQuiet,
   momentOf,
   nudgeBody,
@@ -227,5 +228,41 @@ describe('the push body', () => {
       nudgeBody('Walk time!', 'Lunch Loop', 2, 3, true),
       '“Walk time!” Lunch Loop is 2 of 3. You\'re the last one.',
     );
+  });
+});
+
+describe('dueOn', () => {
+  const base = { days_of_week: [4], at_time: '21:30', starts_on: null, ends_on: null, per_week: null, day_of_month: null };
+  // 2026-12-17 is a Thursday (4)
+  it('is due on a set weekday, not on others', () => {
+    assert.deepEqual(dueOn(base, [], [], '2026-12-17'), { due: true, at: null });
+    assert.equal(dueOn(base, [], [], '2026-12-18').due, false);
+  });
+  it('a skipped date is not due', () => {
+    assert.equal(dueOn(base, ['2026-12-17'], [], '2026-12-17').due, false);
+  });
+  it('a moved date is due at the moved time, even on an off day or a skip', () => {
+    assert.deepEqual(dueOn(base, [], [{ local_date: '2026-12-17', at_time: '07:00:00' }], '2026-12-17'), { due: true, at: '07:00:00' });
+    assert.deepEqual(dueOn(base, ['2026-12-18'], [{ local_date: '2026-12-18', at_time: '08:00:00' }], '2026-12-18'), { due: true, at: '08:00:00' });
+  });
+  it('is not due before starts_on or past ends_on', () => {
+    assert.equal(dueOn({ ...base, starts_on: '2026-12-24' }, [], [], '2026-12-17').due, false);
+    assert.equal(dueOn({ ...base, ends_on: '2026-12-16' }, [], [], '2026-12-17').due, false);
+    assert.equal(dueOn({ ...base, ends_on: '2026-12-17' }, [], [], '2026-12-17').due, true);
+  });
+  it('day_of_month -1 is due on Dec 31, not Dec 30', () => {
+    const last = { ...base, day_of_month: -1 };
+    assert.equal(dueOn(last, [], [], '2026-12-31').due, true);
+    assert.equal(dueOn(last, [], [], '2026-12-30').due, false);
+    assert.equal(dueOn(last, [], [], '2027-02-28').due, true);
+  });
+  it('day_of_month 31 skips 30-day months; 0 (any day) is never due', () => {
+    assert.equal(dueOn({ ...base, day_of_month: 31 }, [], [], '2026-11-30').due, false);
+    assert.equal(dueOn({ ...base, day_of_month: 15 }, [], [], '2026-12-15').due, true);
+    assert.equal(dueOn({ ...base, day_of_month: 0 }, [], [], '2026-12-15').due, false);
+  });
+  it('per_week habits are due with at null only when they have an at_time', () => {
+    assert.deepEqual(dueOn({ ...base, per_week: 3, days_of_week: [] }, [], [], '2026-12-18'), { due: true, at: null });
+    assert.deepEqual(dueOn({ ...base, per_week: 3, days_of_week: [], at_time: null }, [], [], '2026-12-18'), { due: false, at: null });
   });
 });

@@ -52,6 +52,7 @@ export type Database = {
           user_id: string
           usual_time: string
         }
+        ComputedFields: never
         Insert: {
           color?: string | null
           created_at?: string
@@ -99,6 +100,7 @@ export type Database = {
           blocker_id: string
           created_at: string
         }
+        ComputedFields: never
         Insert: {
           blocked_id: string
           blocker_id: string
@@ -147,6 +149,7 @@ export type Database = {
           transcript: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -169,6 +172,7 @@ export type Database = {
           local_date: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           habit_id: string
@@ -216,6 +220,7 @@ export type Database = {
           role: Database["public"]["Enums"]["crew_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           crew_id: string
           grace_used?: boolean
@@ -267,6 +272,7 @@ export type Database = {
           streak_current: number
           streak_updated_on: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string | null
@@ -322,6 +328,7 @@ export type Database = {
           sent_at: string | null
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           app_version?: string | null
           created_at?: string
@@ -344,44 +351,184 @@ export type Database = {
         }
         Relationships: []
       }
+      goal_logs: {
+        Row: {
+          amount: number
+          created_at: string
+          goal_id: string
+          id: string
+          local_date: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount: number
+          created_at?: string
+          goal_id: string
+          id?: string
+          local_date: string
+          user_id: string
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          goal_id?: string
+          id?: string
+          local_date?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "goal_logs_goal_id_fkey"
+            columns: ["goal_id"]
+            isOneToOne: false
+            referencedRelation: "goals"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      goals: {
+        Row: {
+          archived_at: string | null
+          by_date: string | null
+          color: number
+          created_at: string
+          id: string
+          kind: string
+          name: string
+          often: number | null
+          plan_next: boolean
+          position: number
+          start_num: number | null
+          target_num: number | null
+          unit: string | null
+          until_date: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          archived_at?: string | null
+          by_date?: string | null
+          color?: number
+          created_at?: string
+          id?: string
+          kind: string
+          name: string
+          often?: number | null
+          plan_next?: boolean
+          position?: number
+          start_num?: number | null
+          target_num?: number | null
+          unit?: string | null
+          until_date?: string | null
+          user_id: string
+        }
+        Update: {
+          archived_at?: string | null
+          by_date?: string | null
+          color?: number
+          created_at?: string
+          id?: string
+          kind?: string
+          name?: string
+          often?: number | null
+          plan_next?: boolean
+          position?: number
+          start_num?: number | null
+          target_num?: number | null
+          unit?: string | null
+          until_date?: string | null
+          user_id?: string
+        }
+        Relationships: []
+      }
+      habit_moves: {
+        Row: {
+          at_time: string | null
+          created_at: string
+          habit_schedule_id: string
+          local_date: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          at_time?: string | null
+          created_at?: string
+          habit_schedule_id: string
+          local_date: string
+          user_id: string
+        }
+        Update: {
+          at_time?: string | null
+          created_at?: string
+          habit_schedule_id?: string
+          local_date?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "habit_moves_habit_schedule_id_fkey"
+            columns: ["habit_schedule_id"]
+            isOneToOne: false
+            referencedRelation: "habit_schedules"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       habit_schedules: {
         Row: {
           anchor_id: string | null
           at_time: string | null
           created_at: string
+          day_of_month: number | null
           days_of_week: number[]
           duration_minutes: number | null
           emoji: string | null
+          ends_on: string | null
+          goal_id: string | null
           habit_id: string
           id: string
           mode: Database["public"]["Enums"]["schedule_mode"]
           note: string | null
+          per_week: number | null
+          starts_on: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           anchor_id?: string | null
           at_time?: string | null
           created_at?: string
+          day_of_month?: number | null
           days_of_week?: number[]
           duration_minutes?: number | null
           emoji?: string | null
+          ends_on?: string | null
+          goal_id?: string | null
           habit_id: string
           id?: string
           mode: Database["public"]["Enums"]["schedule_mode"]
           note?: string | null
+          per_week?: number | null
+          starts_on?: string | null
           user_id: string
         }
         Update: {
           anchor_id?: string | null
           at_time?: string | null
           created_at?: string
+          day_of_month?: number | null
           days_of_week?: number[]
           duration_minutes?: number | null
           emoji?: string | null
+          ends_on?: string | null
+          goal_id?: string | null
           habit_id?: string
           id?: string
           mode?: Database["public"]["Enums"]["schedule_mode"]
           note?: string | null
+          per_week?: number | null
+          starts_on?: string | null
           user_id?: string
         }
         Relationships: [
@@ -390,6 +537,13 @@ export type Database = {
             columns: ["anchor_id"]
             isOneToOne: false
             referencedRelation: "anchors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "habit_schedules_goal_id_fkey"
+            columns: ["goal_id"]
+            isOneToOne: false
+            referencedRelation: "goals"
             referencedColumns: ["id"]
           },
           {
@@ -415,6 +569,36 @@ export type Database = {
           },
         ]
       }
+      habit_skips: {
+        Row: {
+          created_at: string
+          habit_schedule_id: string
+          local_date: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          habit_schedule_id: string
+          local_date: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          habit_schedule_id?: string
+          local_date?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "habit_skips_habit_schedule_id_fkey"
+            columns: ["habit_schedule_id"]
+            isOneToOne: false
+            referencedRelation: "habit_schedules"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       habits: {
         Row: {
           archived_at: string | null
@@ -425,6 +609,7 @@ export type Database = {
           name: string
           owner_id: string
         }
+        ComputedFields: never
         Insert: {
           archived_at?: string | null
           color: string
@@ -476,6 +661,7 @@ export type Database = {
           expires_at: string
           uses: number
         }
+        ComputedFields: never
         Insert: {
           code: string
           created_at?: string
@@ -525,6 +711,7 @@ export type Database = {
           name: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           color: string
           created_at?: string
@@ -553,6 +740,7 @@ export type Database = {
           title: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           body?: string
           created_at?: string
@@ -597,6 +785,7 @@ export type Database = {
           ref_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -641,6 +830,7 @@ export type Database = {
           status: Database["public"]["Enums"]["nudge_status"]
           to_user: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           crew_id: string
@@ -717,6 +907,7 @@ export type Database = {
           trial_started_at: string | null
           unsubscribe_token: string
         }
+        ComputedFields: never
         Insert: {
           ai_consent_at?: string | null
           avatar_color?: string
@@ -761,6 +952,7 @@ export type Database = {
           kind: Database["public"]["Enums"]["reaction_kind"]
           nudge_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           from_user: string
@@ -810,6 +1002,7 @@ export type Database = {
           reporter_id: string
           status: Database["public"]["Enums"]["report_status"]
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -870,6 +1063,7 @@ export type Database = {
           kind: Database["public"]["Enums"]["status_kind"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           crew_id: string
@@ -920,6 +1114,7 @@ export type Database = {
           todo_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           done_on?: string | null
@@ -958,12 +1153,15 @@ export type Database = {
           done_on: string | null
           duration_minutes: number | null
           emoji: string | null
+          goal_id: string | null
           id: string
           moment_mode: string
           note: string | null
           title: string
+          unscheduled: boolean
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           anchor_id?: string | null
           at_time?: string | null
@@ -973,10 +1171,12 @@ export type Database = {
           done_on?: string | null
           duration_minutes?: number | null
           emoji?: string | null
+          goal_id?: string | null
           id?: string
           moment_mode?: string
           note?: string | null
           title: string
+          unscheduled?: boolean
           user_id: string
         }
         Update: {
@@ -988,10 +1188,12 @@ export type Database = {
           done_on?: string | null
           duration_minutes?: number | null
           emoji?: string | null
+          goal_id?: string | null
           id?: string
           moment_mode?: string
           note?: string | null
           title?: string
+          unscheduled?: boolean
           user_id?: string
         }
         Relationships: [
@@ -1000,6 +1202,13 @@ export type Database = {
             columns: ["anchor_id"]
             isOneToOne: false
             referencedRelation: "anchors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "todos_goal_id_fkey"
+            columns: ["goal_id"]
+            isOneToOne: false
+            referencedRelation: "goals"
             referencedColumns: ["id"]
           },
         ]
@@ -1013,6 +1222,7 @@ export type Database = {
           display_name: string | null
           id: string | null
         }
+        ComputedFields: never
         Insert: {
           avatar_color?: string | null
           avatar_emoji?: string | null
@@ -1040,8 +1250,14 @@ export type Database = {
         Returns: boolean
       }
       delete_anchor: { Args: { p_id: string }; Returns: undefined }
-      delete_my_account: { Args: never; Returns: undefined }
-      generate_invite_code: { Args: never; Returns: string }
+      delete_my_account: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
+      generate_invite_code: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       get_invite: {
         Args: { p_code: string }
         Returns: {
@@ -1078,9 +1294,12 @@ export type Database = {
         Args: { p_crew_id: string; p_user_id: string }
         Returns: undefined
       }
-      run_feedback_digest_job: { Args: never; Returns: undefined }
-      run_notify_job: { Args: never; Returns: undefined }
-      run_streak_job: { Args: never; Returns: undefined }
+      run_feedback_digest_job: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
+      run_notify_job: { Args: Record<PropertyKey, never>; Returns: undefined }
+      run_streak_job: { Args: Record<PropertyKey, never>; Returns: undefined }
       shares_crew_with: { Args: { p_user: string }; Returns: boolean }
     }
     Enums: {

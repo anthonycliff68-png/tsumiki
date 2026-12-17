@@ -4,11 +4,11 @@
     "slug": "tsumiki",
     "owner": "cliffora9",
     "scheme": "tsumiki",
-    "version": "1.2.4",
+    "version": "1.3.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
-    "backgroundColor": "#0B0B0C",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#F4F6FA",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": false,
@@ -22,14 +22,19 @@
       },
       "config": {
         "usesNonExemptEncryption": false
+      },
+      "icon": {
+        "light": "./assets/icon.png",
+        "dark": "./assets/icon-dark.png"
       }
     },
     "android": {
       "package": "com.tsumiki.app",
       "adaptiveIcon": {
-        "backgroundColor": "#0B0B0C",
+        "backgroundColor": "#F4F6FA",
         "foregroundImage": "./assets/android-icon-foreground.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "monochromeImage": "./assets/android-icon-monochrome.png",
+        "backgroundImage": "./assets/android-icon-background.png"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -46,7 +51,7 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#0B0B0C"
+          "backgroundColor": "#F4F6FA"
         }
       ],
       "@react-native-community/datetimepicker",

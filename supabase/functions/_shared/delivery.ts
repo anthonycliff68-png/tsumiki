@@ -148,3 +148,43 @@ export function nudgeBody(
   const head = `“${message}” ${crewName} is ${inCount} of ${total}.`;
   return isLastOne ? `${head} You're the last one.` : head;
 }
+
+export type DueSchedule = {
+  /** 0 = Sunday, as in habit_schedules.days_of_week. */
+  days_of_week: number[];
+  at_time: string | null;
+  starts_on: string | null;
+  ends_on: string | null;
+  per_week: number | null;
+  /** 1-31, -1 = last day of the month, 0 = any day that month. */
+  day_of_month: number | null;
+};
+
+/**
+ * Whether a Frost schedule is due on a local date (YYYY-MM-DD), matching the
+ * app's `occurs`. `at` is the time a move set for that day; null means the
+ * schedule's own moment. A move wins over a skip (the app shows the moved copy).
+ */
+export function dueOn(
+  schedule: DueSchedule,
+  skips: string[],
+  moves: { local_date: string; at_time: string | null }[],
+  localDate: string,
+): { due: boolean; at: string | null } {
+  const no = { due: false, at: null };
+  if (schedule.starts_on && localDate < schedule.starts_on) return no;
+  if (schedule.ends_on && localDate > schedule.ends_on) return no;
+  const move = moves.find((m) => m.local_date === localDate);
+  if (move) return { due: true, at: move.at_time };
+  if (skips.includes(localDate)) return no;
+
+  const [y, m, d] = localDate.split('-').map(Number) as [number, number, number];
+  if (schedule.day_of_month != null) {
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const dom = schedule.day_of_month === -1 ? last : schedule.day_of_month;
+    return { due: dom > 0 && dom === d, at: null };
+  }
+  // "N times a week, any days": no set day, so only a habit with its own time gets a daily nudge.
+  if (schedule.per_week) return { due: schedule.at_time != null, at: null };
+  return { due: schedule.days_of_week.includes(new Date(Date.UTC(y, m - 1, d)).getUTCDay()), at: null };
+}

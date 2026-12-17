@@ -16,7 +16,7 @@ export default function AuthCallbackScreen() {
   const colors = useTheme();
   const { session, loading, exchanging, authError } = useAuth();
 
-  if (session) return <Redirect href="/" />;
+  if (session) return <Redirect href="/my-day" />;
   if (!loading && !exchanging && authError) {
     return (
       <View style={styles.root}>

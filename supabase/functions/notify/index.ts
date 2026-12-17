@@ -1,6 +1,6 @@
 /**
- * Everything that buzzes a phone: habit reminders, held nudges, and the
- * "streak saved" note when a crew finishes its day.
+ * Habit reminders. Crew, nudge and "streak saved" pushes are off while crews
+ * are hidden (Frost ship, Dec 2026); git history has them.
  *
  * Runs every ten minutes. Each send is recorded in notification_sends, so a
  * repeat run is silent and a missed run catches up at the next tick. The rules
@@ -8,13 +8,7 @@
  */
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
-import {
-  momentOf,
-  nudgeBody,
-  shouldDeliverNudge,
-  shouldSendReminder,
-  type ScheduleMode,
-} from '../_shared/delivery.ts';
+import { dueOn, shouldSendReminder, type ScheduleMode } from '../_shared/delivery.ts';
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 
@@ -100,19 +94,23 @@ Deno.serve(async () => {
 
   const userIds = profiles.map((profile) => profile.id);
 
-  const [schedules, checkins, sent, statuses, nudges] = await Promise.all([
+  // Skips and moves only matter for today in someone's zone: two days back covers every zone.
+  const since = new Date(now.getTime() - 2 * 86400000).toISOString().slice(0, 10);
+  const [schedules, checkins, sent, statuses, skips, moves] = await Promise.all([
     supabase
       .from('habit_schedules')
-      .select('habit_id, user_id, mode, at_time, days_of_week, anchors(usual_time), habits!inner(name, crew_id, archived_at)')
+      .select('id, habit_id, user_id, mode, at_time, days_of_week, starts_on, ends_on, per_week, day_of_month, anchors(usual_time), habits!inner(name, crew_id, archived_at)')
       .in('user_id', userIds),
     supabase.from('checkins').select('habit_id, user_id, local_date').in('user_id', userIds),
     supabase.from('notification_sends').select('user_id, kind, ref_id, local_date').in('user_id', userIds),
     supabase.from('status_events').select('user_id, expires_at').gt('expires_at', now.toISOString()),
-    supabase
-      .from('nudges')
-      .select('id, crew_id, from_user, to_user, message, local_date, status, crews!inner(name, habit_id)')
-      .eq('status', 'sent'),
+    supabase.from('habit_skips').select('habit_schedule_id, local_date').in('user_id', userIds).gte('local_date', since),
+    supabase.from('habit_moves').select('habit_schedule_id, local_date, at_time').in('user_id', userIds).gte('local_date', since),
   ]);
+  const skipsOf = new Map<string, string[]>();
+  for (const row of skips.data ?? []) skipsOf.set(row.habit_schedule_id, [...(skipsOf.get(row.habit_schedule_id) ?? []), row.local_date]);
+  const movesOf = new Map<string, { local_date: string; at_time: string | null }[]>();
+  for (const row of moves.data ?? []) movesOf.set(row.habit_schedule_id, [...(movesOf.get(row.habit_schedule_id) ?? []), row]);
 
   const byProfile = new Map(profiles.map((profile) => [profile.id, profile]));
   const doneKey = (habit: string, user: string, date: string) => `${habit}|${user}|${date}`;
@@ -135,11 +133,16 @@ Deno.serve(async () => {
 
   // --- reminders ---
   type ScheduleRow = {
+    id: string;
     habit_id: string;
     user_id: string;
     mode: ScheduleMode;
     at_time: string | null;
     days_of_week: number[];
+    starts_on: string | null;
+    ends_on: string | null;
+    per_week: number | null;
+    day_of_month: number | null;
     anchors: { usual_time: string } | null;
     habits: { name: string; crew_id: string | null; archived_at: string | null };
   };
@@ -150,13 +153,15 @@ Deno.serve(async () => {
     if (row.habits.archived_at !== null) continue;
 
     const local = localNow(profile.timezone, now);
+    const today = dueOn(row, skipsOf.get(row.id) ?? [], movesOf.get(row.id) ?? [], local.date);
+    if (!today.due) continue;
     const decision = shouldSendReminder({
-      mode: row.mode,
+      mode: today.at ? 'at' : row.mode,
       anchorTime: row.anchors?.usual_time ?? null,
-      atTime: row.at_time,
+      atTime: today.at ?? row.at_time,
       nowMinutes: local.minutes,
       weekday: local.weekday,
-      daysOfWeek: row.days_of_week,
+      daysOfWeek: [local.weekday], // dueOn already decided the day
       checkedIn: done.has(doneKey(row.habit_id, row.user_id, local.date)),
       alreadySent: alreadySent.has(sentKey(row.user_id, 'reminder', row.habit_id, local.date)),
       quietStart: profile.quiet_start,
@@ -171,7 +176,7 @@ Deno.serve(async () => {
       body: 'Time to stack it on.',
       categoryId: 'habit',
       sound: 'default',
-      data: { kind: 'reminder', habitId: row.habit_id, crewId: row.habits.crew_id },
+      data: { kind: 'reminder', habitId: row.habit_id }, // no crewId: crews are hidden, so "Heading out" does nothing
     });
     sends.push({
       user_id: row.user_id,
@@ -179,105 +184,6 @@ Deno.serve(async () => {
       ref_id: row.habit_id,
       local_date: local.date,
     });
-  }
-
-  // --- held nudges ---
-  type NudgeRow = {
-    id: string;
-    crew_id: string;
-    from_user: string;
-    to_user: string;
-    message: string;
-    local_date: string;
-    crews: { name: string; habit_id: string };
-  };
-
-  const deliveredNudgeIds: string[] = [];
-  for (const row of (nudges.data ?? []) as unknown as NudgeRow[]) {
-    const profile = byProfile.get(row.to_user);
-    if (!profile || !profile.push_token) continue;
-
-    const local = localNow(profile.timezone, now);
-    const schedule = ((schedules.data ?? []) as unknown as ScheduleRow[]).find(
-      (item) => item.habit_id === row.crews.habit_id && item.user_id === row.to_user,
-    );
-
-    const decision = shouldDeliverNudge({
-      mode: schedule?.mode ?? 'any',
-      anchorTime: schedule?.anchors?.usual_time ?? null,
-      atTime: schedule?.at_time ?? null,
-      nowMinutes: local.minutes,
-      checkedIn: done.has(doneKey(row.crews.habit_id, row.to_user, local.date)),
-      alreadyDelivered: alreadySent.has(sentKey(row.to_user, 'nudge', row.id, row.local_date)),
-      quietStart: profile.quiet_start,
-      quietEnd: profile.quiet_end,
-      pausedForMinutes: pausedUntil.get(row.to_user) ?? 0,
-    });
-    if (!decision.send) continue;
-
-    const { data: crewMembers } = await supabase
-      .from('crew_members')
-      .select('user_id')
-      .eq('crew_id', row.crew_id);
-    const total = crewMembers?.length ?? 0;
-    const inCount = (crewMembers ?? []).filter((member) =>
-      done.has(doneKey(row.crews.habit_id, member.user_id, local.date)),
-    ).length;
-
-    const sender = byProfile.get(row.from_user)?.display_name?.trim() || 'Someone';
-    messages.push({
-      to: profile.push_token,
-      title: `${sender} nudged you`,
-      body: nudgeBody(row.message, row.crews.name, inCount, total, total - inCount === 1),
-      categoryId: 'habit',
-      sound: 'default',
-      data: { kind: 'nudge', nudgeId: row.id, habitId: row.crews.habit_id, crewId: row.crew_id },
-    });
-    sends.push({
-      user_id: row.to_user,
-      kind: 'nudge',
-      ref_id: row.id,
-      local_date: row.local_date,
-    });
-    deliveredNudgeIds.push(row.id);
-  }
-
-  // --- streak saved: the crew got through the day ---
-  const { data: crews } = await supabase.from('crews').select('id, name, habit_id, streak_current');
-  for (const crew of crews ?? []) {
-    const { data: members } = await supabase
-      .from('crew_members')
-      .select('user_id')
-      .eq('crew_id', crew.id);
-    if (!members || members.length === 0) continue;
-
-    const everyoneIn = members.every((member) => {
-      const profile = byProfile.get(member.user_id);
-      const date = profile ? localNow(profile.timezone, now).date : null;
-      return date ? done.has(doneKey(crew.habit_id, member.user_id, date)) : false;
-    });
-    if (!everyoneIn) continue;
-
-    for (const member of members) {
-      const profile = byProfile.get(member.user_id);
-      if (!profile?.push_token) continue;
-      const local = localNow(profile.timezone, now);
-      if (alreadySent.has(sentKey(member.user_id, 'streak_saved', crew.id, local.date))) continue;
-
-      messages.push({
-        to: profile.push_token,
-        title: crew.name,
-        body: `Streak saved · ${crew.streak_current + 1} days`,
-        sound: 'default',
-        data: { kind: 'streak_saved', crewId: crew.id },
-      });
-      sends.push({
-        user_id: member.user_id,
-        kind: 'streak_saved',
-        ref_id: crew.id,
-        local_date: local.date,
-      });
-    }
   }
 
   const count = await sendPush(messages);
@@ -288,9 +194,6 @@ Deno.serve(async () => {
       onConflict: 'user_id,kind,ref_id,local_date',
       ignoreDuplicates: true,
     });
-  }
-  if (deliveredNudgeIds.length > 0) {
-    await supabase.from('nudges').update({ status: 'delivered' }).in('id', deliveredNudgeIds);
   }
 
   return Response.json({ ranAt: now.toISOString(), sent: count });

@@ -50,18 +50,13 @@ export function PushBridge() {
         void handleNotificationAction(action, data, userId, localDateString()).then(() => {
           void queryClient.invalidateQueries({ queryKey: ['today'] });
           void queryClient.invalidateQueries({ queryKey: ['crew'] });
+          void queryClient.invalidateQueries({ queryKey: ['frost'] });
         });
         return;
       }
 
-      // A plain tap opens whatever the push was about.
-      if (data.kind === 'nudge' && data.nudgeId) {
-        router.push({ pathname: '/nudge/[id]', params: { id: data.nudgeId } });
-      } else if (data.kind === 'streak_saved' && data.crewId) {
-        router.push({ pathname: '/crew/[id]', params: { id: data.crewId } });
-      } else {
-        router.push('/');
-      }
+      // Crews and nudges are hidden in Frost: every push opens My Day.
+      router.push('/my-day');
     });
 
     return () => subscription.remove();

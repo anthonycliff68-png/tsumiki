@@ -4,10 +4,10 @@ import {
   useSpeechRecognitionEvent,
 } from 'expo-speech-recognition';
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import Svg, { Path, Rect } from 'react-native-svg';
 
-import { PrimaryButton, TextButton } from '@/components/Button';
-import { Display, Eyebrow, Screen } from '@/components/Screen';
+import { C } from '@/frost/ui';
 import { TimePickerSheet } from '@/components/TimePickerSheet';
 import { copy } from '@/copy';
 import {
@@ -20,16 +20,42 @@ import {
   useNoteFolders,
   useSortDump,
 } from '@/lib/api';
-import { useStyles, useTheme } from '@/lib/appearance';
 import { useAuth } from '@/lib/auth';
 import { goBack } from '@/lib/back';
 import { shortDay, tickedCount, toLookRows, type LookRow } from '@/lib/brainDump';
 import { addDays, localDateString } from '@/lib/dates';
 import { formatTime } from '@/lib/times';
-import { alpha, fonts, habitColors, radii, spacing, type Palette } from '@/theme';
 
-const MIC = habitColors[1];
-const SPARK = habitColors[4];
+// Frost: the white sheet, SF Pro, the one blue. Ponytail: local pieces, not shared, until a second screen wants them.
+function Screen({ children }: { color?: string; underDock?: boolean; children: React.ReactNode }) {
+  return (
+    <ScrollView style={{ flex: 1, backgroundColor: C.sheet }} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+      {children}
+    </ScrollView>
+  );
+}
+const Display = ({ children }: { size?: number; line?: number; children: React.ReactNode }) => <Text style={styles.display}>{children}</Text>;
+const Eyebrow = ({ children }: { color?: string; children: React.ReactNode }) => <Text style={styles.eyebrow}>{children}</Text>;
+function PrimaryButton({ label, onPress, disabled, busy }: { label: string; onPress: () => void; disabled?: boolean; busy?: boolean }) {
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} disabled={disabled || busy}
+      style={({ pressed }) => [styles.primary, (disabled || busy) && { opacity: 0.45 }, pressed && { opacity: 0.85 }]}>
+      {busy ? <ActivityIndicator color={C.on} /> : <Text style={styles.primaryText}>{label}</Text>}
+    </Pressable>
+  );
+}
+const TextButton = ({ label, onPress }: { label: string; onPress: () => void }) => (
+  <Pressable accessibilityRole="button" onPress={onPress} hitSlop={8} style={{ alignSelf: 'center', paddingVertical: 8 }}>
+    <Text style={styles.textButton}>{label}</Text>
+  </Pressable>
+);
+const MicIcon = ({ on }: { on: boolean }) => (
+  <Svg width={40} height={40} viewBox="0 0 24 24" fill="none" stroke={C.on} strokeWidth={1.8}>
+    {on ? <Rect x={7} y={7} width={10} height={10} rx={2} fill={C.on} /> : <><Rect x={9} y={3} width={6} height={11} rx={3} /><Path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>}
+  </Svg>
+);
+const MIC = C.accent;
+const SPARK = C.accent;
 
 /**
  * The brain dump. Tap the mic and ramble, tap again, take a short look at what
@@ -37,8 +63,6 @@ const SPARK = habitColors[4];
  * them on screen to try again.
  */
 export default function BrainDumpScreen() {
-  const styles = useStyles(makeStyles);
-  const colors = useTheme();
   const { session } = useAuth();
   const userId = session?.user.id;
   const profile = useMyProfile(userId);
@@ -271,8 +295,8 @@ export default function BrainDumpScreen() {
         <TextInput
           accessibilityLabel={copy.brainDump.typePlaceholder}
           placeholder={copy.brainDump.typePlaceholder}
-          placeholderTextColor={colors.textFaint}
-          selectionColor={colors.text}
+          placeholderTextColor={C.muted}
+          selectionColor={C.accent}
           value={said}
           onChangeText={setSaid}
           multiline
@@ -291,7 +315,7 @@ export default function BrainDumpScreen() {
       {problem && (
         <View style={styles.group}>
           <Text style={styles.problem}>{problem}</Text>
-          {problem === copy.brainDump.notPro && <TextButton label={copy.brainDump.seePro} onPress={() => router.push('/plans')} />}
+          {problem === copy.brainDump.notPro && <TextButton label={copy.brainDump.seePro} onPress={() => router.push('/pro')} />}
         </View>
       )}
 
@@ -316,7 +340,7 @@ export default function BrainDumpScreen() {
                 onPress={() => (listening ? stopListening() : void startListening())}
                 style={[styles.mic, listening && styles.micOn]}
               >
-                <Text style={styles.micIcon}>{listening ? '⏹️' : '🎙️'}</Text>
+                <MicIcon on={listening} />
               </Pressable>
             </Animated.View>
             <Text style={styles.meta}>{listening ? copy.brainDump.done : copy.brainDump.talk}</Text>
@@ -340,8 +364,6 @@ function LookItem({
   momentLabel: string | null;
   onChange: (patch: Partial<LookRow>) => void;
 }) {
-  const styles = useStyles(makeStyles);
-  const colors = useTheme();
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const today = localDateString();
@@ -383,7 +405,7 @@ function LookItem({
             accessibilityLabel={row.title}
             value={row.title}
             onChangeText={(title) => onChange({ title })}
-            selectionColor={colors.text}
+            selectionColor={C.accent}
             style={styles.titleInput}
           />
           {(row.kind === 'timeline' || row.kind === 'todo') && (
@@ -428,7 +450,6 @@ function LookItem({
 }
 
 function Chip({ on, onPress, children }: { on: boolean; onPress: () => void; children: string }) {
-  const styles = useStyles(makeStyles);
   return (
     <Pressable
       accessibilityRole="button"
@@ -441,91 +462,40 @@ function Chip({ on, onPress, children }: { on: boolean; onPress: () => void; chi
   );
 }
 
-const makeStyles = (colors: Palette) => ({
+const styles = StyleSheet.create({
+  page: { padding: 24, paddingTop: 28, paddingBottom: 60, gap: 16 },
+  display: { fontSize: 34, lineHeight: 38, fontWeight: '800', letterSpacing: -0.8, color: C.ink },
+  eyebrow: { fontSize: 12, fontWeight: '700', letterSpacing: 1.2, textTransform: 'uppercase', color: C.accent },
+  primary: { height: 52, borderRadius: 26, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
+  primaryText: { fontSize: 16, fontWeight: '700', color: C.on },
+  textButton: { fontSize: 15, fontWeight: '600', color: C.accent },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  close: { fontFamily: fonts.bodyBold, fontSize: 18, color: colors.text },
-  body: { fontFamily: fonts.body, fontSize: 16, lineHeight: 24, color: colors.textMuted },
-  words: { fontFamily: fonts.body, fontSize: 18, lineHeight: 28, color: colors.text, minHeight: 120 },
-  typed: {
-    padding: spacing.lg,
-    borderRadius: radii.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: alpha(colors.overlay, 0.04),
-    textAlignVertical: 'top',
-  },
-  hearing: { color: colors.textFaint },
-  problem: { fontFamily: fonts.bodyBold, fontSize: 14, lineHeight: 20, color: habitColors[1] },
-  micWrap: { alignItems: 'center', gap: spacing.md, paddingTop: spacing.lg },
-  mic: {
-    width: 112,
-    height: 112,
-    borderRadius: 56,
-    backgroundColor: MIC,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 12,
-    borderColor: alpha(MIC, 0.25),
-  },
-  micOn: { borderColor: alpha(MIC, 0.4) },
-  micIcon: { fontSize: 36 },
-  meta: { fontFamily: fonts.body, fontSize: 13, lineHeight: 19, color: colors.textFaint },
-  label: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 11,
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-    color: colors.textFaint,
-  },
-  group: { gap: spacing.sm },
-  item: {
-    padding: spacing.md,
-    gap: spacing.sm,
-    borderRadius: radii.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: alpha(colors.overlay, 0.06),
-  },
-  itemOff: { opacity: 0.6 },
-  itemRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  itemMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  itemTitle: { flexShrink: 1, fontFamily: fonts.bodyMedium, fontSize: 15, color: colors.text },
-  when: { marginLeft: 'auto', fontFamily: fonts.body, fontSize: 13, color: colors.textFaint },
-  newTag: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 10,
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-    color: colors.bg,
-    backgroundColor: habitColors[2],
-    borderRadius: 4,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    overflow: 'hidden',
-  },
-  tick: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tickOn: { backgroundColor: habitColors[2], borderColor: habitColors[2] },
-  tickMark: { fontFamily: fonts.bodyBold, fontSize: 13, color: colors.white },
-  editor: { gap: spacing.sm, paddingLeft: 24 + spacing.md },
-  titleInput: { fontFamily: fonts.bodyBold, fontSize: 16, color: colors.text, paddingVertical: spacing.xs },
-  chips: { gap: spacing.sm },
-  chip: {
-    alignSelf: 'flex-start',
-    minHeight: 32,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    borderRadius: radii.chip,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  chipOn: { backgroundColor: alpha(colors.overlay, 0.14), borderColor: colors.text },
-  chipText: { fontFamily: fonts.bodyMedium, fontSize: 13, color: colors.text },
-}) as const;
+  close: { fontSize: 18, fontWeight: '700', color: C.muted },
+  body: { fontSize: 16, lineHeight: 24, color: C.muted },
+  words: { fontSize: 18, lineHeight: 27, color: C.ink, minHeight: 120 },
+  typed: { padding: 16, borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.white, textAlignVertical: 'top' },
+  hearing: { color: C.muted },
+  problem: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: '#F04438' },
+  micWrap: { alignItems: 'center', gap: 12, paddingTop: 20 },
+  mic: { width: 112, height: 112, borderRadius: 56, backgroundColor: MIC, alignItems: 'center', justifyContent: 'center', borderWidth: 12, borderColor: C.tint },
+  micOn: { borderColor: C.plan },
+  meta: { fontSize: 13, lineHeight: 19, color: C.muted },
+  label: { fontSize: 12, fontWeight: '700', letterSpacing: 1.2, textTransform: 'uppercase', color: C.muted },
+  group: { gap: 8 },
+  item: { padding: 14, gap: 8, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.white },
+  itemOff: { opacity: 0.55 },
+  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  itemMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  itemTitle: { flexShrink: 1, fontSize: 15, fontWeight: '500', color: C.ink },
+  when: { marginLeft: 'auto', fontSize: 13, color: C.muted },
+  newTag: { fontSize: 10, fontWeight: '700', letterSpacing: 0.5, textTransform: 'uppercase', color: C.accent, backgroundColor: C.tint, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden' },
+  tick: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: C.edge, alignItems: 'center', justifyContent: 'center' },
+  tickOn: { backgroundColor: C.accent, borderColor: C.accent },
+  tickMark: { fontSize: 13, fontWeight: '700', color: C.on },
+  editor: { gap: 8, paddingLeft: 36 },
+  titleInput: { fontSize: 16, fontWeight: '700', color: C.ink, paddingVertical: 4 },
+  chips: { gap: 8 },
+  chip: { alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.white },
+  chipOn: { backgroundColor: C.tint, borderColor: C.accent },
+  chipText: { fontSize: 13, fontWeight: '500', color: C.ink },
+});

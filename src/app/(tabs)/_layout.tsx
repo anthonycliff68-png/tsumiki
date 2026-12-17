@@ -1,71 +1,49 @@
 import { Redirect } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
-import { ActivityIndicator, View } from 'react-native';
+import { StatusBar } from 'react-native';
 
-import { Dock, DockClearanceProvider } from '@/components/Dock';
-import { FirstRunPlans } from '@/components/FirstRunPlans';
 import { PaywallGate } from '@/components/PaywallGate';
-import { StatusBarScrim } from '@/components/StatusBarScrim';
-import { useAnchors } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
-import { useStyles, useTheme } from '@/lib/appearance';
-import { type Palette } from '@/theme';
+import { useAccess, useMustSubscribe } from '@/lib/access';
+import { FrostProvider, FrostDock, useFrost } from '@/frost/store';
 
-export default function TabsLayout() {
-  const styles = useStyles(makeStyles);
-  const colors = useTheme();
-  const { session } = useAuth();
-  const userId = session?.user.id;
-  const { data: anchors, isPending, isError } = useAnchors(userId);
-
-  // Hold here rather than flashing the tabs and bouncing into onboarding.
-  if (isPending) {
-    return (
-      <View style={styles.holding}>
-        <ActivityIndicator color={colors.text} />
-      </View>
-    );
-  }
-
-  /**
-   * No routine yet means setting up. A name is no longer asked for here: only
-   * crews show it, so starting or joining one asks instead.
-   */
-  const settingUp = !isError && anchors && anchors.length === 0;
-  if (settingUp) return <Redirect href="/setup" />;
-
+/**
+ * A new account with no Pro and nothing planned goes through the Frost onboarding first; it ends at the paywall
+ * and writes the plan. Anyone with access (Pro, trial, Free) or with habits, to-dos or goals lands here as they are.
+ */
+function Gate() {
+  const f = useFrost();
+  const { loading } = useAccess();
+  const must = useMustSubscribe();
+  if (loading || (!f.ready && !f.failed)) return null;
+  if (must && f.ready && !f.goals.length && !f.loose.length) return <Redirect href="/onboard" />;
+  // Setting up comes before the price, as on main: the paywall wraps the tabs, not this redirect.
   return (
     <PaywallGate>
-      <FirstRunPlans />
-      <DockClearanceProvider>
-        <Tabs
-          initialRouteName="my-day"
-          tabBar={(props) => <Dock {...props} />}
-          screenOptions={{
-            headerShown: false,
-            sceneStyle: { backgroundColor: colors.bg },
-          }}
-        >
-          <Tabs.Screen name="my-day" />
-          <Tabs.Screen name="notes" />
-          <Tabs.Screen name="crews" />
-          <Tabs.Screen name="you" />
-          {/* Not a tab: only here so "/" can redirect to My Day. */}
-          <Tabs.Screen name="index" />
-        </Tabs>
-        {/* Over the tabs, under the dock: every screen scrolls up into the
-            status bar and none of them handled it. */}
-        <StatusBarScrim />
-      </DockClearanceProvider>
+      <Tabs
+        initialRouteName="my-day"
+        tabBar={(props) => <FrostDock {...props} />}
+        screenOptions={{
+          headerShown: false,
+          sceneStyle: { backgroundColor: 'transparent' },
+        }}
+      >
+        <Tabs.Screen name="my-day" />
+        <Tabs.Screen name="plans" />
+        <Tabs.Screen name="rhythm" />
+        <Tabs.Screen name="notes" />
+        <Tabs.Screen name="profile" />
+      </Tabs>
     </PaywallGate>
   );
 }
 
-const makeStyles = (colors: Palette) => ({
-  holding: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.bg,
-  },
-}) as const;
+export default function TabsLayout() {
+  return (
+    <>
+      <StatusBar barStyle="light-content" />
+      <FrostProvider>
+        <Gate />
+      </FrostProvider>
+    </>
+  );
+}

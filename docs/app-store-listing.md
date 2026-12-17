@@ -1,5 +1,95 @@
 # App Store Connect — everything to paste
 
+# 1.3.0 (Frost), December 2026: paste these with the build
+
+DRAFT for Anthony to approve. 1.3.0 hides crews, nudges and Progress, so the
+older subtitle, promo text, description and keywords below (1.2.x) would
+promise things the app no longer shows (App Review 2.3.1). Use these instead.
+
+## What's New (4000 max)
+Tsumiki has a new look and a new shape.
+
+- Goals and projects. Pick what you're working toward, and its habits and to-dos land on your day.
+- One dock for My Day, Plans, Rhythm, Notes and Profile.
+- Rhythm shows each goal's pace, so you can see if you're on track.
+- New accounts start with a short setup that builds a first plan with you.
+- Reminders skip the days you skip and follow the days you move.
+
+Crews are resting for now. Habits you kept with a crew are still here, as your own.
+
+## Subtitle (30 chars max)
+Goals, habits and your day
+`26 characters`
+
+## Promotional text (170 max)
+Pick a goal or start a project. Tsumiki turns it into habits and to-dos and puts them on your day. Dump what's on your mind and it sorts itself.
+`144 characters`
+
+## Description (4000 max)
+Tsumiki turns what you want into what you do today.
+
+GOALS AND PROJECTS
+A goal is something you keep up, like sleeping better, or a number you move,
+like saving $1,000. A project is something you finish, like planning a trip.
+Both hold habits and to-dos, and each gets its own colour.
+
+YOUR DAY, IN BLOCKS
+My Day lines up today's habits and to-dos by time, in the colour of the goal
+they belong to. Tick them off as you go. Drag one to a new time for just today,
+or look ahead by week and month.
+
+SEE IF YOU'RE ON TRACK
+Rhythm gives every goal a card: how far along it is and the pace that gets you
+there.
+
+EMPTY YOUR HEAD (PRO)
+Tap the mic and ramble, or type. Brain dump sorts it into to-dos, habits and
+notes. You take a quick look, tap Add, and it's in your plan. Your voice is
+turned into text on your iPhone. Brain dump uses Anthropic's Claude to do the
+sorting, and it only starts once you agree.
+
+NOTES
+Notes keeps everything else, in folders.
+
+REMINDERS
+Each habit can remind you at its time. Quiet hours keep the night quiet.
+
+Tsumiki Pro is a subscription (monthly or yearly, each starting with 3 days
+free when eligible) or a one-time Lifetime purchase. Payment is taken by Apple
+and renews until you cancel in Settings.
+
+## Keywords (100 chars max, comma separated, no spaces)
+habit,goals,planner,routine,tracker,todo,projects,daily,braindump,focus,schedule
+`80 characters`
+
+## Notes to reviewer (replaces the 1.2.x notes below)
+No demo account is needed. On the first screen, swipe through the intro, then
+tap "Sign up with Apple" and use any Apple ID, including a test account. This
+creates a fresh account and goes straight into setup.
+
+WHAT TO TRY
+1. Setup asks what you want to start with (a goal or a project), shows its
+   steps, offers a brain dump ("Use an example" fills one in), and shows your
+   day. Then the subscription screen: start the 3-day free trial on Monthly or
+   Yearly with a sandbox account. Restore is top right; Terms, Privacy and
+   "Delete my account" are at the bottom, so they stay reachable without paying.
+2. My Day shows today's habits and to-dos. Tap a circle to tick it off.
+3. Plans holds goals, projects, habits and to-dos. Rhythm shows each goal's pace.
+4. Notes keeps notes in folders. Profile has reminders, quiet hours, Restore,
+   and Delete account.
+
+Accounts made before 11 December 2026 keep a Free plan (5 habits, 5 open
+to-dos); new ones do not. Brain dump (Pro) asks for consent the first time and
+says what is sent to Anthropic. Crews from earlier versions are hidden in 1.3.0.
+
+## Still to decide
+- Age rating: crews (and their nudge messages) are hidden in 1.3.0, so the app
+  has no user-to-user messaging. Keep the old declaration or update it?
+
+---
+
+# 1.2.x listing (kept for reference)
+
 ## Name (30 chars max)
 Tsumiki: Habit Stacker
 `22 characters`

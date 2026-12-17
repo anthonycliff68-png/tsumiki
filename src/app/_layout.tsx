@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFonts } from 'expo-font';
-import { router, Stack } from 'expo-router';
+import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
@@ -11,7 +11,6 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PushBridge } from '@/components/PushBridge';
 import { AppearanceProvider, useAppearance, useTheme } from '@/lib/appearance';
 import { AuthProvider, useAuth } from '@/lib/auth';
-import { takePendingInvite } from '@/lib/invite';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -84,14 +83,6 @@ function RootNavigator() {
     if (!loading) SplashScreen.hideAsync().catch(() => {});
   }, [loading]);
 
-  // An invite tapped before signing in picks up where it left off.
-  useEffect(() => {
-    if (!session) return;
-    void takePendingInvite().then((code) => {
-      if (code) router.replace({ pathname: '/j/[code]', params: { code } });
-    });
-  }, [session]);
-
   if (loading) return null;
 
   return (
@@ -106,30 +97,16 @@ function RootNavigator() {
         <Stack.Protected guard={session !== null}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="(onboarding)" />
-          <Stack.Screen name="new-habit" options={{ presentation: 'modal' }} />
-          <Stack.Screen name="schedule" options={{ presentation: 'modal' }} />
-          <Stack.Screen name="crew/[id]" />
-          <Stack.Screen name="habit/[id]" />
-          <Stack.Screen name="progress" />
-          <Stack.Screen name="notes/[folderId]" />
-          <Stack.Screen name="note/[id]" />
           <Stack.Screen name="brain-dump" options={{ presentation: 'modal' }} />
-          <Stack.Screen name="nudge/[id]" options={{ presentation: 'modal' }} />
-          <Stack.Screen name="focus/[id]" />
-          <Stack.Screen name="invite/[id]" options={{ presentation: 'modal' }} />
-          {/* Signed in only: a purchase has to belong to an account, and Free behind it needs one too. */}
-          <Stack.Screen name="plans" />
-          {/* Outside the tabs on purpose: it has to work from behind the paywall. */}
-          <Stack.Screen name="delete-account" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="pro" options={{ presentation: 'fullScreenModal' }} />
         </Stack.Protected>
         <Stack.Protected guard={session === null}>
           {/* Welcome comes first and steps aside once it has been seen. */}
           <Stack.Screen name="(auth)/welcome" />
           <Stack.Screen name="(auth)/sign-in" />
         </Stack.Protected>
-        {/* These two work signed in or out: the magic link, and an invite link. */}
+        {/* Works signed in or out: the magic link. */}
         <Stack.Screen name="auth-callback" />
-        <Stack.Screen name="j/[code]" />
       </Stack>
     </>
   );
