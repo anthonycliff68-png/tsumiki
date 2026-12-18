@@ -138,13 +138,14 @@ function Stagger({ dir, style, children }) {
   const d = useRef(dir ?? ctx).current;
   const kids = Children.toArray(children);
   const vals = useRef([]), ran = useRef(false);
-  // Once in, drop the animated style. The native driver never tells the view tree the final opacity, so a later
-  // LayoutAnimation (opening a card) could put back the starting 0 and the whole list vanished (phone, Dec 18).
+  // JS driver on purpose: with the native driver the view tree keeps the starting opacity 0, and a tap that opened a
+  // card mid entrance (a LayoutAnimation) put that 0 back for good: the month calendar vanished (Dec 18).
+  // Once in, the animated style is dropped.
   const [still, setStill] = useState(false);
   while (vals.current.length < kids.length) vals.current.push(new Animated.Value(ran.current ? 1 : 0)); // added later: no entrance
   useEffect(() => {
     ran.current = true;
-    Animated.stagger(45, vals.current.map((v) => Animated.spring(v, { toValue: 1, stiffness: 240, damping: 16, mass: 1, useNativeDriver: true }))).start(() => setStill(true));
+    Animated.stagger(45, vals.current.map((v) => Animated.spring(v, { toValue: 1, stiffness: 240, damping: 16, mass: 1, useNativeDriver: false }))).start(() => setStill(true));
   }, []);
   return (
     <View style={style}>
@@ -257,6 +258,21 @@ function Tick({ v, children }) {
   return <Animated.View style={{ transform: [{ translateY: s.interpolate({ inputRange: [0, 1], outputRange: [-6, 0] }) }, { scale: s.interpolate({ inputRange: [0, 1], outputRange: [1.3, 1] }) }] }}>{children}</Animated.View>;
 }
 // Swipe left: a trash button. Tap it: it turns into the confirm. Tap again: gone.
+// A choice that gives a little: it sinks while pressed and bounces as it turns on. Transform only (native driver,
+// no opacity), so a LayoutAnimation running at the same time can't leave it stuck (Dec 18).
+const APress = Animated.createAnimatedComponent(Pressable);
+function Pick({ on = false, onPress, style, children }) {
+  const s = useRef(new Animated.Value(1)).current, was = useRef(on);
+  useEffect(() => { if (on && !was.current) { s.setValue(0.86); Animated.spring(s, { toValue: 1, stiffness: 300, damping: 11, mass: 1, useNativeDriver: true }).start(); } was.current = on; }, [on]);
+  const to = (v) => Animated.spring(s, { toValue: v, stiffness: 420, damping: 24, mass: 1, useNativeDriver: true }).start();
+  return <APress onPress={onPress} onPressIn={() => to(0.93)} onPressOut={() => to(1)} style={[style, { transform: [{ scale: s }] }]}>{children}</APress>;
+}
+// Slides down into place as it mounts. JS driver, same reason as Stagger: it mounts inside a LayoutAnimation.
+function Drop({ style, children }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => { Animated.spring(v, { toValue: 1, stiffness: 220, damping: 20, mass: 1, useNativeDriver: false }).start(); }, []);
+  return <Animated.View style={[style, { transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [-10, 0] }) }, { scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }]}>{children}</Animated.View>;
+}
 function SwipeRow({ onDelete, label = 'Confirm\ndelete', style, children }) {
   const ref = useRef(null);
   const [sure, setSure] = useState(false);
@@ -1066,7 +1082,7 @@ function Month({ n, goals, loose, checks, pick }) {
   const rows = Array.from({ length: Math.ceil((n1 + len - start) / 7) }, (_, r) => Array.from({ length: 7 }, (_, i) => start + r * 7 + i));
   const inM = (d) => d >= n1 && d < n1 + len;
   const [peek, setPeek] = useState(null); // a day opened in place, view only; tap it again to close, Open day to go there
-  const tap = (d) => { if (!inM(d)) return pick(d); springNext('opacity'); setPeek(peek === d ? null : d); };
+  const tap = (d) => { if (!inM(d)) return pick(d); foldNext(); setPeek(peek === d ? null : d); }; // size springs, no fade: a fade cut short by a quick re-tap could stick
   const marks = goals.flatMap((g) => {
     const due = g.kind === 'Keep up' ? !g.span && g.until : g.by;
     return due ? [{ d: num(due), name: `${g.kind === 'Keep up' ? 'Ends' : 'Due'}: ${g.name}`, tone: toneOf(g) }] : [];
@@ -1091,11 +1107,11 @@ function Month({ n, goals, loose, checks, pick }) {
               {row.map((d, i) => {
                 const today = d === NOW;
                 return (
-                  <View key={i} style={{ flex: 1, alignItems: 'center' }}>
+                  <Pressable key={i} onPress={() => tap(d)} hitSlop={{ top: 8, bottom: 8 }} style={{ flex: 1, alignItems: 'center' }}>
                     <View style={[{ width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' }, today && { backgroundColor: C.accent }, peek === d && !today && { borderWidth: 1.5, borderColor: C.ink }]}>
                       <T s={12} f="b" c={today ? C.white : inM(d) ? C.ink : L('#B5AFA3')} style={!inM(d) && { opacity: 0.5 }}>{dt(d).getDate()}</T>
                     </View>
-                  </View>
+                  </Pressable>
                 );
               })}
             </View>
@@ -1133,11 +1149,11 @@ function Month({ n, goals, loose, checks, pick }) {
               const due = marks.filter((m) => m.d === peek);
               const xs = itemsOn(goals, loose, peek);
               return (
-                <View style={{ margin: 4, marginTop: 6, borderRadius: 18, borderWidth: 1.5, borderColor: C.edge, backgroundColor: C.tint, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12 }}>
+                <Drop key={peek} style={{ margin: 4, marginTop: 6, borderRadius: 18, borderWidth: 1.5, borderColor: C.edge, backgroundColor: C.tint, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
                     <T s={16} f="b" style={{ flex: 1 }}>{peek === NOW ? 'Today' : longDate(dt(peek))}</T>
                     <T s={12} c={C.muted}>{xs.length} step{xs.length === 1 ? '' : 's'}</T>
-                    <Pressable onPress={() => { springNext('opacity'); setPeek(null); }} hitSlop={12} style={{ marginLeft: 12 }}><T s={18} c={C.muted}>×</T></Pressable>
+                    <Pressable onPress={() => { foldNext(); setPeek(null); }} hitSlop={12} style={{ marginLeft: 12 }}><T s={18} c={C.muted}>×</T></Pressable>
                   </View>
                   {due.map((m) => <T key={m.name} s={12} f="b" c={m.tone[1]} style={{ marginBottom: 4 }}>{m.name}</T>)}
                   {xs.length === 0 && <T s={13} c={C.muted}>Nothing planned.</T>}
@@ -1155,7 +1171,7 @@ function Month({ n, goals, loose, checks, pick }) {
                   <Pressable onPress={() => pick(peek)} style={[st.pillBtn, { marginTop: 10, alignItems: 'center' }]}>
                     <T s={14} f="b" c={C.on}>Open {peek === NOW ? 'today' : shortDate(dt(peek))}</T>
                   </Pressable>
-                </View>
+                </Drop>
               );
             })()}
           </View>
@@ -1404,9 +1420,9 @@ function Chips({ opts, val, set }) {
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
       {opts.map(([k, label]) => (
-        <Pressable key={k} onPress={() => set(k)} style={[st.chipOpt, val === k && st.chipOn]}>
+        <Pick key={k} on={val === k} onPress={() => set(k)} style={[st.chipOpt, val === k && st.chipOn]}>
           <T s={13} f={val === k ? 'b' : 'r'} c={val === k ? C.white : C.ink}>{label}</T>
-        </Pressable>
+        </Pick>
       ))}
     </View>
   );
@@ -1460,7 +1476,8 @@ function DatePick({ value, min, onConfirm, onCancel }) {
   );
 }
 // One editor for every step: habit or to-do, which days (or own pace), what time, how long.
-function SchedRow({ s, open, toggle, upd, today = false, num = false, subs = false }) {
+function SchedRow({ s, open, toggle, upd: raw, today = false, num = false, subs = false }) {
+  const upd = (x, quiet = false) => { if (!quiet) springNext(); raw(x); }; // sections spring in and out as choices change
   const [picking, setPicking] = useState(false);
   const [cal, setCal] = useState(false), [pickLen, setPickLen] = useState(false);
   const habit = s.type === 'habit';
@@ -1474,16 +1491,16 @@ function SchedRow({ s, open, toggle, upd, today = false, num = false, subs = fal
   const DOM = [...Array.from({ length: 31 }, (_, i) => i + 1), 'last'];
   const later = !habit && !nd && !s.days.some(Boolean); // a to-do on a date past this week
   const howVal = habit ? (s.freq ? 'any' : s.days.every(Boolean) ? 'daily' : 'set') : nd ? 'pace' : later ? 'date' : 'day';
-  const setHow = (v) => { setCal(v === 'date'); if (v !== 'date') upd(v === 'any' ? { freq: s.freq || 3 } : v === 'daily' ? { freq: 0, days: [1, 1, 1, 1, 1, 1, 1] } : v === 'set' ? { freq: 0, days: nd || s.days.every(Boolean) ? D7(0, 2, 4) : s.days } : v === 'pace' ? { days: D7(), date: undefined } : { days: nd || later ? D7(ti) : s.days, date: undefined }); };
+  const setHow = (v) => { springNext(); setCal(v === 'date'); if (v !== 'date') upd(v === 'any' ? { freq: s.freq || 3 } : v === 'daily' ? { freq: 0, days: [1, 1, 1, 1, 1, 1, 1] } : v === 'set' ? { freq: 0, days: nd || s.days.every(Boolean) ? D7(0, 2, 4) : s.days } : v === 'pace' ? { days: D7(), date: undefined } : { days: nd || later ? D7(ti) : s.days, date: undefined }); };
   // ponytail: to-dos are planned for this week only, so past days are greyed out; Sunday planning covers next week
-  const tapDay = (i) => (habit ? upd({ days: s.days.map((v, j) => (j === i ? (v ? 0 : 1) : v)) }) : i >= ti && upd({ days: s.days[i] ? D7() : D7(i), date: undefined }));
+  const tapDay = (i) => (habit ? upd({ days: s.days.map((v, j) => (j === i ? (v ? 0 : 1) : v)) }, true) : i >= ti && upd({ days: s.days[i] ? D7() : D7(i), date: undefined }, true));
   const timeOpts = [['Anytime', 'No set time'], ['Morning', 'Morning'], ['Afternoon', 'Afternoon'], ['Evening', 'Evening'], ['time', s.when === 'time' ? s.at : 'Pick a time']];
   const setTime = (v) => { upd({ when: v }); setPicking(v === 'time' ? !(s.when === 'time' && picking) : false); };
   return (
     <View style={[st.sched, open && { borderColor: C.accent, borderWidth: 1.5 }]}>
       <Pressable onPress={toggle} style={{ gap: 8 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          {open ? <TextInput value={s.name} onChangeText={(v) => upd({ name: v })} returnKeyType="done" autoFocus={!s.name} placeholder="Name it" placeholderTextColor={C.muted}
+          {open ? <TextInput value={s.name} onChangeText={(v) => upd({ name: v }, true)} returnKeyType="done" autoFocus={!s.name} placeholder="Name it" placeholderTextColor={C.muted}
             style={{ flex: 1, fontWeight: '700', fontSize: 15, color: C.ink, padding: 0, borderBottomWidth: 1, borderBottomColor: C.line }} />
             : <T s={15} f="b" style={{ flex: 1 }}>{s.name}</T>}
           <TypeTag type={s.type} every={s.every} daily={!s.freq && s.days?.every(Boolean)} />
@@ -1506,9 +1523,9 @@ function SchedRow({ s, open, toggle, upd, today = false, num = false, subs = fal
               {!!s.dom && [0, 7, 14, 21, 28].map((r) => (
                 <View key={r} style={{ flexDirection: 'row', gap: 5, marginTop: r ? 5 : 10 }}>
                   {Array.from({ length: 7 }, (_, j) => DOM[r + j]).map((d, j) => (d === undefined ? <View key={j} style={{ flex: 1 }} /> : (
-                    <Pressable key={j} onPress={() => upd({ dom: d })} style={[st.dayTog, s.dom === d && { backgroundColor: C.accent }]}>
+                    <Pick key={j} on={s.dom === d} onPress={() => upd({ dom: d }, true)} style={[st.dayTog, s.dom === d && { backgroundColor: C.accent }]}>
                       <T s={13} f="m" c={s.dom === d ? C.white : C.ink}>{d === 'last' ? 'Last' : d}</T>
-                    </Pressable>
+                    </Pick>
                   )))}
                 </View>
               ))}
@@ -1516,7 +1533,7 @@ function SchedRow({ s, open, toggle, upd, today = false, num = false, subs = fal
           ) : (<>
           <Lbl>{habit ? 'Which days' : 'When'}</Lbl>
           <Chips opts={habit ? [['daily', 'Every day'], ['set', 'Pick days'], ['any', 'Any days, my pace']] : [['day', 'This week'], ['date', later ? yDate(dt(s.date)) : 'Later date'], ['pace', 'Any time, my pace']]} val={howVal} set={setHow} />
-          {cal && <DatePick value={later ? dt(s.date) : dt(Math.max(NOW, WK + 7))} min={dt(NOW)} onCancel={() => setCal(false)} onConfirm={(d) => { upd({ days: D7(), date: dayNum(d.toLocaleDateString('en-CA')) }) /* num is a prop here */; setCal(false); }} />}
+          {cal && <DatePick value={later ? dt(s.date) : dt(Math.max(NOW, WK + 7))} min={dt(NOW)} onCancel={() => { springNext(); setCal(false); }} onConfirm={(d) => { upd({ days: D7(), date: dayNum(d.toLocaleDateString('en-CA')) }) /* num is a prop here */; setCal(false); }} />}
           {habit && !!s.freq && (
             <>
               <Lbl>Times a week</Lbl>
@@ -1526,10 +1543,10 @@ function SchedRow({ s, open, toggle, upd, today = false, num = false, subs = fal
           {howVal !== 'any' && howVal !== 'pace' && howVal !== 'date' && !cal && (
             <View style={{ flexDirection: 'row', gap: 5, marginTop: 10 }}>
               {DAYS.map((d, i) => (
-                <Pressable key={i} onPress={() => tapDay(i)} style={[st.dayTog, { height: 46 }, !habit && i < ti && { opacity: 0.35 }, s.days[i] && { backgroundColor: C.accent }]}>
+                <Pick key={i} on={!!s.days[i]} onPress={() => tapDay(i)} style={[st.dayTog, { height: 46 }, !habit && i < ti && { opacity: 0.35 }, s.days[i] && { backgroundColor: C.accent }]}>
                   <T s={13} f="m" c={s.days[i] ? C.white : C.ink}>{d}</T>
                   {!habit && <T s={10} c={s.days[i] ? C.tint : C.muted}>{dt(WK + i).getDate()}</T>}
-                </Pressable>
+                </Pick>
               ))}
             </View>
           )}
@@ -1550,24 +1567,24 @@ function SchedRow({ s, open, toggle, upd, today = false, num = false, subs = fal
               {s.when === 'time' && picking && (
                 <IntoView>
                   <DateTimePicker mode="time" display="spinner" minuteInterval={1} value={fromAt(s.at)} themeVariant="light" textColor={C.ink}
-                    onChange={(_e, d) => d && upd({ at: toAt(d) })} style={{ height: 160 }} />
-                  <Pressable onPress={() => setPicking(false)} style={[st.bigBtn, { height: 46 }]}><T s={15} f="b" c={C.on}>Confirm {s.at}</T></Pressable>
+                    onChange={(_e, d) => d && upd({ at: toAt(d) }, true)} style={{ height: 160 }} />
+                  <Pressable onPress={() => { springNext(); setPicking(false); }} style={[st.bigBtn, { height: 46 }]}><T s={15} f="b" c={C.on}>Confirm {s.at}</T></Pressable>
                 </IntoView>
               )}
               {s.when === 'time' && (
                 <>
                   <Lbl>How long</Lbl>
                   <Chips opts={[...Object.keys(LEN).map((k) => [k, LEN[k]]), ['pick', LEN[s.len] ? 'Pick a length' : lenTxt(s.len)]]} val={pickLen || !LEN[s.len] ? 'pick' : s.len}
-                    set={(v) => { setPickLen(v === 'pick'); if (v !== 'pick') upd({ len: v }); }} />
+                    set={(v) => { springNext(); setPickLen(v === 'pick'); if (v !== 'pick') upd({ len: v }, true); }} />
                   {pickLen && (
                     <IntoView>
                       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginVertical: 12 }}>
                         {/* a stepper: iOS's countdown wheel ignores its starting value */}
-                        <Pressable onPress={() => upd({ len: `${Math.max(5, lenMin(s.len) - 5)}m` })} style={[st.bigBtn, { width: 64, height: 52 }]}><T s={24} f="b" c={C.on}>−</T></Pressable>
+                        <Pressable onPress={() => upd({ len: `${Math.max(5, lenMin(s.len) - 5)}m` }, true)} style={[st.bigBtn, { width: 64, height: 52 }]}><T s={24} f="b" c={C.on}>−</T></Pressable>
                         <T s={22} f="b">{lenTxt(s.len)}</T>
-                        <Pressable onPress={() => upd({ len: `${Math.min(720, lenMin(s.len) + 5)}m` })} style={[st.bigBtn, { width: 64, height: 52 }]}><T s={24} f="b" c={C.on}>+</T></Pressable>
+                        <Pressable onPress={() => upd({ len: `${Math.min(720, lenMin(s.len) + 5)}m` }, true)} style={[st.bigBtn, { width: 64, height: 52 }]}><T s={24} f="b" c={C.on}>+</T></Pressable>
                       </View>
-                      <Pressable onPress={() => setPickLen(false)} style={[st.bigBtn, { height: 46 }]}><T s={15} f="b" c={C.on}>Confirm {lenTxt(s.len)}</T></Pressable>
+                      <Pressable onPress={() => { springNext(); setPickLen(false); }} style={[st.bigBtn, { height: 46 }]}><T s={15} f="b" c={C.on}>Confirm {lenTxt(s.len)}</T></Pressable>
                     </IntoView>
                   )}
                 </>
@@ -1777,7 +1794,7 @@ function NewGoal({ init, focus = null, project = false, used = [], onCancel, onD
             </View>
             <View style={{ gap: 10, marginTop: 6 }}>
               {steps.filter((s) => s.on).map((s) => (
-                <SchedRow key={s.id} s={s} open={open === s.id} toggle={() => setOpen(open === s.id ? null : s.id)} upd={(p) => upd(s.id, p)} num={kind === 'Number'} subs />
+                <SchedRow key={s.id} s={s} open={open === s.id} toggle={() => { springNext(); setOpen(open === s.id ? null : s.id); }} upd={(p) => upd(s.id, p)} num={kind === 'Number'} subs />
               ))}
               {!steps.some((s) => s.on) && <T s={14} c={C.muted}>No steps yet. Go back to add a habit or a to-do.</T>}
             </View>
