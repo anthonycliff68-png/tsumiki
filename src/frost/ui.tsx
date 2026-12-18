@@ -138,16 +138,19 @@ function Stagger({ dir, style, children }) {
   const d = useRef(dir ?? ctx).current;
   const kids = Children.toArray(children);
   const vals = useRef([]), ran = useRef(false);
+  // Once in, drop the animated style. The native driver never tells the view tree the final opacity, so a later
+  // LayoutAnimation (opening a card) could put back the starting 0 and the whole list vanished (phone, Dec 18).
+  const [still, setStill] = useState(false);
   while (vals.current.length < kids.length) vals.current.push(new Animated.Value(ran.current ? 1 : 0)); // added later: no entrance
   useEffect(() => {
     ran.current = true;
-    Animated.stagger(45, vals.current.map((v) => Animated.spring(v, { toValue: 1, stiffness: 240, damping: 16, mass: 1, useNativeDriver: true }))).start();
+    Animated.stagger(45, vals.current.map((v) => Animated.spring(v, { toValue: 1, stiffness: 240, damping: 16, mass: 1, useNativeDriver: true }))).start(() => setStill(true));
   }, []);
   return (
     <View style={style}>
       {kids.map((k, i) => {
         const v = vals.current[i];
-        return <Animated.View key={k.key ?? i} style={{ opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }),
+        return <Animated.View key={k.key ?? i} style={still ? null : { opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }),
           transform: [d ? { translateX: v.interpolate({ inputRange: [0, 1], outputRange: [d * 44, 0] }) } : { translateY: v.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }] }}>{k}</Animated.View>;
       })}
     </View>
@@ -187,7 +190,10 @@ function Header({ kicker, title, right }) {
   return (
     <View style={st.header}>
       <View>
-        <T s={11} f="k" c={LOOK.frost ? C.over : C.photo} style={[{ opacity: LOOK.frost ? 1 : 0.8 }, LOOK.frost && ON_PHOTO]}>{kicker}</T>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Image source={PW_ICON} style={{ width: 22, height: 22, borderRadius: 6 }} />
+          <T s={11} f="k" c={LOOK.frost ? C.over : C.photo} style={[{ opacity: LOOK.frost ? 1 : 0.8 }, LOOK.frost && ON_PHOTO]}>{kicker}</T>
+        </View>
         <T s={32} f="b" c={C.photo} style={[{ marginTop: 2 }, LOOK.frost && ON_PHOTO]}>{title}</T>
       </View>
       {right}
@@ -237,6 +243,9 @@ function Seg({ opts, val, set, tone }) {
 const easeNext = () => LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
 // Round 4: what you add pops into its list with a bounce, rows below spring into their new slots, deletes fade out.
 const springNext = (grow = 'scaleXY') => LayoutAnimation.configureNext({ duration: 420, create: { type: 'spring', springDamping: 0.72, property: grow }, update: { type: 'spring', springDamping: 0.72 }, delete: { type: 'easeOut', property: 'opacity', duration: 200 } });
+// Open/close that swaps a whole card: size springs, but nothing fades in or out. On Fabric a fade cut short by a
+// second quick tap can leave the new card stuck at opacity 0 (the "card vanished" bug, Dec 18).
+const foldNext = () => LayoutAnimation.configureNext({ duration: 380, update: { type: 'spring', springDamping: 0.78 } });
 // A count that changed hops up and settles back with a bounce.
 function Tick({ v, children }) {
   const s = useRef(new Animated.Value(1)).current;
@@ -310,7 +319,7 @@ function NoteSheet({ note, onClose, onSave, onDelete }) {
   const upd = (i, x) => setParts((ps) => ps.map((v, j) => (j === i ? { ...v, ...x } : v)));
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: C.sheet }]}>
-      <View style={[st.flowTop, { paddingTop: 22 }]}>
+      <View style={[st.flowTop, { paddingTop: 22, paddingBottom: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.edge }]}>
         <Pressable onPress={onClose} hitSlop={10}><T s={15} c={C.muted}>Cancel</T></Pressable>
         <T s={15} f="b">{note ? 'Note' : 'New note'}</T>
         <Pressable onPress={() => onSave({ ...note, title: title.trim() || 'Untitled', parts: parts.filter((x) => x.h.trim() || x.b.trim()) })} hitSlop={10}><T s={15} f="b" c={C.accent}>Save</T></Pressable>
@@ -423,7 +432,9 @@ const Label = ({ children, right }) => (
 /* ---------- New goal flow (Dec 15, round 3): your own date, add habits + to-dos, labeled scheduling, plan week by week ---------- */
 // Spike week is Mon Dec 7 to Sun Dec 13, today = Tue (index 1).
 const DN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const LEN = { '15m': '15 min', '30m': '30 min', '45m': '45 min', '1h': '1 hour' };
+const LEN = { '15m': '15 min', '30m': '30 min', '45m': '45 min', '1h': '1 hour', '90m': '1 hr 30 min', '120m': '2 hours' };
+const lenMin = (k) => (k.endsWith('h') ? +k.slice(0, -1) * 60 : parseInt(k, 10));
+const lenTxt = (k) => LEN[k] || (({ h, m }) => [h && `${h} hr`, m && `${m} min`].filter(Boolean).join(' '))({ h: Math.floor(lenMin(k) / 60), m: lenMin(k) % 60 });
 const PART = { Morning: ['Morn', 600], Afternoon: ['Aft', 840], Evening: ['Eve', 1140], Anytime: ['Any', 1440] };
 const D7 = (...on) => DN.map((_, i) => (on.includes(i) ? 1 : 0));
 // A habit comes back every week: set days, or freq = N times a week on any days.
@@ -468,11 +479,12 @@ function numberize(g) {
 }
 const longDate = (d) => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const shortDate = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const yDate = (d) => (d.getFullYear() === new Date().getFullYear() ? shortDate(d) : `${shortDate(d)}, ${d.getFullYear()}`);
 const toAt = (d) => `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'am' : 'pm'}`;
 const fromAt = (at) => { const [h, m, ap] = at.split(/[: ]/); return new Date(2026, 11, 8, (+h % 12) + (ap === 'pm' ? 12 : 0), +m); };
 
 const dateOf = (i) => (WK + i === NOW ? 'Today' : `${DN[i]} ${dt(WK + i).getDate()}`);
-const timeTxt = (s) => (s.when === 'time' ? `at ${s.at}, ${LEN[s.len]}` : s.when === 'Anytime' ? '' : `in the ${s.when.toLowerCase()}`);
+const timeTxt = (s) => (s.when === 'time' ? `at ${s.at}, ${lenTxt(s.len)}` : s.when === 'Anytime' ? '' : `in the ${s.when.toLowerCase()}`);
 function summary(s) {
   let where;
   if (s.type === 'todo') where = free(s) ? 'Own pace, no set day' : s.date ? (s.date === NOW ? 'Today' : longDate(dt(s.date))) : dateOf(s.days.indexOf(1));
@@ -665,8 +677,8 @@ function Toast({ toast, stale, bottom, onClose, onWeek, onUndo }) {
   useEffect(() => { if (stale) away(); }, [stale]);
   const soft = LOOK.dark ? '#6B675F' : '#B9B3A7';
   return (
-    <Animated.View style={[st.toast, { position: 'absolute', left: 0, right: 0, bottom, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, transform: [{ translateY: y }] }]}>
-      <View style={{ flex: 1, gap: 2 }}>
+    <Animated.View pointerEvents="box-none" style={[st.toast, { position: 'absolute', left: 0, right: 0, bottom, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, transform: [{ translateY: y }] }]}>
+      <View pointerEvents="none" style={{ flex: 1, gap: 2 }}>{/* taps on the words fall through to the list; only Undo and × catch */}
         <T s={14} f="b" c={C.on} numberOfLines={1}>{toast.title}</T>
         <T s={12} c={soft}>{toast.sub}</T>
       </View>
@@ -739,14 +751,18 @@ function SubList({ subs, tone, onChange, onLock, x: cross, pad = 53, h = 34, fs 
   });
 }
 
+const ANY_DAY = { open: true }; // ponytail: remembered for this app run only; persist if it matters
 function Day({ n, goals, loose, checks, toggle, onItem, onSubs, onFocus, onDrop, onMove, onLock, scroller, onGoal }) {
   const [open, setOpen] = useState(null); // row key that is opened
   const [adding, setAdding] = useState(null); // row key taking a new subtask
   const [draft, setDraft] = useState('');
-  const items = itemsOn(goals, loose, n);
+  const [anyOpen, setAnyOpen] = useState(ANY_DAY.open);
+  const [shut, setShut] = useState({}); // goal group name -> open?
+  const items = itemsOn(goals, loose, n).sort((a, b) => a.min - b.min);
   const can = n <= NOW;
-  const now = n === NOW ? items.find((i) => i.min >= 900 && i.min < 1440) : null;
-  const next = now && items.find((i) => i.min > now.min);
+  const clock = new Date().getHours() * 60 + new Date().getMinutes();
+  const ahead = n === NOW ? items.filter((i) => i.min < 1440 && i.min + 30 > clock && !isDone(checks, i.key)) : []; // timed, not done, started under 30 min ago
+  const now = ahead[0] || null, next = ahead[1] || null;
   const pace = n === NOW ? [...goals.flatMap((g) => g.steps.filter((s) => s.on && ownPace(s)).map((s) => ({ s, g }))), ...loose.filter(ownPace).map((s) => ({ s, g: null }))] : [];
   const flip = (k) => { springNext('opacity'); setOpen(open === k ? null : k); setAdding(null); }; // same spring as everything else; parts fade in rather than pop
   const addSub = (t = draft) => {
@@ -851,29 +867,12 @@ function Day({ n, goals, loose, checks, toggle, onItem, onSubs, onFocus, onDrop,
   };
   // held but let go without moving: the list never took the touch, so drop here (next frame, after a take-over would have happened)
   const letGo = () => requestAnimationFrame(() => { if (dragR.current && !grabbed.current) fns.current.drop(); });
-  return (
-    <Stagger>
-      <DayBar done={doneN} total={items.length} />
-      {n === NOW && !items.length ? null : n === NOW ? (
-        <View style={[st.now, LOOK.dark && { backgroundColor: 'rgba(10,10,14,0.55)', borderWidth: 1.5, borderColor: C.edge }, fr && { marginTop: 12, backgroundColor: 'rgba(255,255,255,0.93)', borderWidth: 1, borderColor: C.edge }]}>
-          <View style={{ flex: 1, gap: 4 }}>
-            <T s={11} f={fr ? 'b' : 'm'} c={fr ? C.accent : LOOK.dark ? 'rgba(255,255,255,0.7)' : '#C9D2DE'} style={{ letterSpacing: 1 }}>{FRESH.on ? `NEXT · ${now ? now.t : ''}` : 'NOW · 3:00 – 4:30'}</T>
-            <T s={18} f={fr ? 'b' : 'm'} c={fr ? C.ink : LOOK.dark ? '#FFFFFF' : C.white}>{now ? now.s.name : 'Nothing planned'}</T>
-            <T s={12} c={fr ? C.muted : LOOK.dark ? 'rgba(255,255,255,0.7)' : '#C9D2DE'}>{FRESH.on ? '' : '42 min left · '}Next: {next ? `${next.s.name} ${next.t}` : 'nothing'}</T>
-          </View>
-          {!!now && <Pressable onPress={() => onFocus(now)} style={[st.focusBtn, LOOK.dark && { backgroundColor: '#FFFFFF' }, fr && { backgroundColor: C.accent }]}><T s={13} f="b" c={fr ? '#FFFFFF' : LOOK.dark ? '#16161A' : C.accent}>Focus</T></Pressable>}
-        </View>
-      ) : (
-        <View style={[st.found, { marginHorizontal: 0, marginTop: 16, backgroundColor: n < NOW ? C.white : C.tint }]}>
-          <T s={13} c={n < NOW ? C.ink : L('#33465F')} style={{ flex: 1 }}>{n < NOW ? 'Looking back. Tap anything you missed to check it off.' : 'Planned. You can check these off on the day.'}</T>
-        </View>
-      )}
-
-      {!items.length ? <Empty kind="day" still={n < NOW} style={{ marginTop: 12 }} title={n < NOW ? 'Nothing was planned this day.' : n === NOW ? 'Plan your first day' : 'Plan this day'}
-        line={n < NOW ? null : n === NOW ? 'One to-do is enough to start.' : 'Add something for later.'}
-        action={n < NOW ? null : '+ Add a to-do'} onPress={() => { const x = newLoose('todo'); onItem({ ...x, s: { ...x.s, date: n, days: D7(wd(n)) }, n }); }} /> :
-      <View {...pan.panHandlers} style={[{ marginTop: 12 }, fr && { backgroundColor: C.white, borderRadius: 22, borderWidth: 1, borderColor: C.edge, paddingHorizontal: 14, paddingVertical: 4 }]}>
-        {items.map((i, j) => {
+  // My Day (Dec 18): timed rows first as a timeline; "any time" rows fold into one dropdown, grouped by goal.
+  const timed = items.filter((i) => i.min < 1440), loosed = items.filter((i) => i.min >= 1440);
+  const groups = [...new Map(loosed.map((i) => [i.g?.name || 'Not in a goal', []])).entries()]
+    .map(([name]) => { const xs = loosed.filter((i) => (i.g?.name || 'Not in a goal') === name); return [name, xs, toneOf(xs[0].g, xs[0].s)[1]]; })
+    .sort((x, y) => (x[0] === 'Not in a goal') - (y[0] === 'Not in a goal'));
+  const row = (i, j, grp = false) => { // grp: inside an any-time goal group, so the time and goal line are implied
           const done = isDone(checks, i.key);
           const tone = toneOf(i.g, i.s);
           const isOpen = open === i.key;
@@ -885,7 +884,7 @@ function Day({ n, goals, loose, checks, toggle, onItem, onSubs, onFocus, onDrop,
               <SwipeRow onDelete={() => onDrop(i.s, i.g, i.s.type === 'habit' && !i.s.only ? n : null)} label={i.s.type === 'habit' && !i.s.only ? 'Skip\nthis day' : undefined}>
               <Sweep on={done} color={tone[1]}>
               <View style={st.row}>
-                {held ? <View style={st.timeBub}><T s={12} f="b" c="#FFFFFF">{hm(drag.min)}</T></View> : <T s={12} c={C.muted} style={{ width: 40 }}>{i.t}</T>}
+                {held ? <View style={st.timeBub}><T s={12} f="b" c="#FFFFFF">{hm(drag.min)}</T></View> : <T s={12} c={C.muted} style={{ width: 40 }}>{grp ? '' : i.t}</T>}
                 <Pressable onPress={() => toggle(i.key, i)} disabled={!can} hitSlop={10}>
                   <Box done={done} tone={tone[1]} round={i.s.type === 'habit'} />
                 </Pressable>
@@ -894,7 +893,7 @@ function Day({ n, goals, loose, checks, toggle, onItem, onSubs, onFocus, onDrop,
                     <Strike on={done} color={tone[1]}><T s={14} f={i === now ? 'b' : 'r'} c={done ? C.muted : C.ink} numberOfLines={1}>{i.s.name}</T></Strike>
                     {isOpen && i.g ? (
                       <Pressable onPress={() => onGoal(i.g, i.s.id)} hitSlop={6} style={{ alignSelf: 'flex-start' }}><T s={11} f="b" c={tone[1]} numberOfLines={1}>↳ {i.g.name} ›</T></Pressable>
-                    ) : (!!i.g || subs.length > 0) && <T s={11} c={tone[1]} numberOfLines={1}>{[i.g && `↳ ${i.g.name}`, subs.length && `${subs.filter((x) => x.done).length} of ${subs.length}`].filter(Boolean).join(' · ')}</T>}
+                    ) : ((!grp && !!i.g) || subs.length > 0) && <T s={11} c={tone[1]} numberOfLines={1}>{[!grp && i.g && `↳ ${i.g.name}`, subs.length && `${subs.filter((x) => x.done).length} of ${subs.length}`].filter(Boolean).join(' · ')}</T>}
                   </View>
                   <T s={16} c={C.muted}>{isOpen ? '⌃' : '›'}</T>
                 </Pressable>
@@ -924,7 +923,52 @@ function Day({ n, goals, loose, checks, toggle, onItem, onSubs, onFocus, onDrop,
               )}
             </Animated.View>
           );
-        })}
+  };
+  return (
+    <Stagger>
+      <DayBar done={doneN} total={items.length} />
+      {n === NOW && !items.length ? null : n === NOW ? (
+        <View style={[st.now, LOOK.dark && { backgroundColor: 'rgba(10,10,14,0.55)', borderWidth: 1.5, borderColor: C.edge }, fr && { marginTop: 12, backgroundColor: 'rgba(255,255,255,0.93)', borderWidth: 1, borderColor: C.edge }]}>
+          <View style={{ flex: 1, gap: 4 }}>
+            <T s={11} f={fr ? 'b' : 'm'} c={fr ? C.accent : LOOK.dark ? 'rgba(255,255,255,0.7)' : '#C9D2DE'} style={{ letterSpacing: 1 }}>{FRESH.on ? `NEXT${now ? ` · ${now.s.when === 'time' ? now.s.at : now.s.when}` : ''}` : 'NOW · 3:00 – 4:30'}</T>
+            <T s={18} f={fr ? 'b' : 'm'} c={fr ? C.ink : LOOK.dark ? '#FFFFFF' : C.white}>{now ? now.s.name : 'Nothing else with a time today'}</T>
+            {(next || !FRESH.on) && <T s={12} c={fr ? C.muted : LOOK.dark ? 'rgba(255,255,255,0.7)' : '#C9D2DE'}>{FRESH.on ? '' : '42 min left · '}{next ? `Then: ${next.s.name}, ${next.s.when === 'time' ? next.s.at : next.s.when.toLowerCase()}` : ''}</T>}
+          </View>
+          {!!now && <Pressable onPress={() => onFocus(now)} style={[st.focusBtn, LOOK.dark && { backgroundColor: '#FFFFFF' }, fr && { backgroundColor: C.accent }]}><T s={13} f="b" c={fr ? '#FFFFFF' : LOOK.dark ? '#16161A' : C.accent}>Focus</T></Pressable>}
+        </View>
+      ) : (
+        <View style={[st.found, { marginHorizontal: 0, marginTop: 16, backgroundColor: n < NOW ? C.white : C.tint }]}>
+          <T s={13} c={n < NOW ? C.ink : L('#33465F')} style={{ flex: 1 }}>{n < NOW ? 'Looking back. Tap anything you missed to check it off.' : 'Planned. You can check these off on the day.'}</T>
+        </View>
+      )}
+
+      {!items.length ? <Empty kind="day" still={n < NOW} style={{ marginTop: 12 }} title={n < NOW ? 'Nothing was planned this day.' : n === NOW ? 'Plan your first day' : 'Plan this day'}
+        line={n < NOW ? null : n === NOW ? 'One to-do is enough to start.' : 'Add something for later.'}
+        action={n < NOW ? null : '+ Add a to-do'} onPress={() => { const x = newLoose('todo'); onItem({ ...x, s: { ...x.s, date: n, days: D7(wd(n)) }, n }); }} /> :
+      <View {...pan.panHandlers} style={[{ marginTop: 12 }, fr && { backgroundColor: C.white, borderRadius: 22, borderWidth: 1, borderColor: C.edge, paddingHorizontal: 14, paddingVertical: 4 }]}>
+        {timed.map((i) => row(i, items.indexOf(i)))}
+        {loosed.length > 0 && (
+          <>
+            <Pressable onPress={() => { springNext('opacity'); ANY_DAY.open = !anyOpen; setAnyOpen(!anyOpen); }} style={[st.row, { justifyContent: 'space-between' }, timed.length > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.edge }]}>
+              <T s={14} f="b" c={C.ink}>Any time today · {loosed.length}</T>
+              <T s={12} f="b" c={C.accent}>{loosed.filter((i) => isDone(checks, i.key)).length} done {anyOpen ? '▴' : '▾'}</T>
+            </Pressable>
+            {anyOpen && groups.map(([name, xs, tone]) => {
+              const gOpen = shut[name] ?? loosed.length <= 8; // busy day: groups start closed
+              return (
+                <View key={name}>
+                  {groups.length > 1 && (
+                    <Pressable onPress={() => { springNext('opacity'); setShut({ ...shut, [name]: !gOpen }); }} style={[st.row, { minHeight: 40, paddingLeft: 52, justifyContent: 'space-between' }]}>
+                      <T s={13} f="b" c={tone}>{name}</T>
+                      <T s={12} c={C.muted}>{xs.filter((i) => isDone(checks, i.key)).length} of {xs.length} {gOpen ? '▴' : '▾'}</T>
+                    </Pressable>
+                  )}
+                  {gOpen && xs.map((i) => row(i, items.indexOf(i), groups.length > 1))}
+                </View>
+              );
+            })}
+          </>
+        )}
       </View>}
 
       {pace.length > 0 && (
@@ -1137,25 +1181,39 @@ const Key = ({ tone, pieces }) => (
     {(pieces ? [0, 1, 2] : [0]).map((i) => <View key={i} style={{ flex: 1, height: 4, borderRadius: pieces ? 0 : 2, backgroundColor: tone[1] }} />)}
   </View>
 );
-function GoalPanel({ g, checks, toggle, onEdit, onEditStep, onLog, onDelete }) {
+function GoalPanel({ g, checks, toggle, onEdit, onEditStep, onLog, onDelete, open = true, onToggle = null }) {
   const tone = toneOf(g);
   const p = goalTally(g, checks);
   const ng = g.kind === 'Number' ? numberize(g) : null;
   const steps = g.steps.filter((s) => s.on && !s.only).sort((a, b) => (a.type === b.type ? (a.date ?? 99) - (b.date ?? 99) : a.type === 'habit' ? -1 : 1));
+  // Plans fold-down (Dec 18): closed = one line (ring, name, counts); tap to open the whole card.
+  const nH = steps.filter((s) => s.type === 'habit').length, nT = steps.length - nH;
+  const both = [p.h[0] + p.t[0], p.h[1] + p.t[1]]; // one plain percent: habit check-ins this month plus to-dos done
+  if (!open) return (
+    <Pressable onPress={onToggle} style={[st.card, { marginTop: 0, marginHorizontal: 0, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
+      <Ring h={ng ? [ng.pct, 1] : both} tone={tone} size={40} pct />
+      <View style={{ flex: 1, gap: 2 }}>
+        <T s={15} f="b" numberOfLines={1}>{g.name}</T>
+        <T s={12} c={C.muted} numberOfLines={1}>{[ng ? ng.note : null, nH && `${nH} habit${nH > 1 ? 's' : ''}`, nT && `${p.t[0]} of ${nT} to-do${nT > 1 ? 's' : ''}`, metaOf(g)].filter(Boolean).join(' · ')}</T>
+      </View>
+      <T s={14} c={C.muted}>▾</T>
+    </Pressable>
+  );
+  // Open card: a tap anywhere but a check box, Log or Edit closes it. Editing is only through the Edit button.
   return (
-    <View style={[st.card, { marginTop: 0, marginHorizontal: 0, padding: 16, gap: 10 }]}>
+    <Pressable disabled={!onToggle} onPress={onToggle} style={[st.card, { marginTop: 0, marginHorizontal: 0, padding: 16, gap: 10 }]}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <Kind k={g.kind} />
-        <T s={12} c={C.muted}>{metaOf(g)}</T>
+        <T s={12} c={C.muted}>{metaOf(g)}{onToggle ? '  ▴' : ''}</T>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-        <Ring {...(ng ? { h: [ng.pct, 1] } : p)} tone={tone} size={60} pct />
+        <Ring h={ng ? [ng.pct, 1] : both} tone={tone} size={60} pct />
         <View style={{ flex: 1, gap: 3 }}>
           <T s={15} f="b">{g.name}</T>
           {ng ? <T s={12} c={C.muted}>{ng.note}</T> : (
             <>
-              {!!p.h[1] && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Key tone={tone} /><Tick v={p.h.join()}><T s={12} c={C.muted}>Habits: {p.h[0]} of {p.h[1]} this month</T></Tick></View>}
-              {!!p.t[1] && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Key tone={tone} pieces /><Tick v={p.t.join()}><T s={12} c={C.muted}>To-dos: {p.t[0]} of {p.t[1]} done</T></Tick></View>}
+              {!!p.h[1] && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Tick v={p.h.join()}><T s={12} c={C.muted}>Habits: {p.h[0]} of {p.h[1]} this month</T></Tick></View>}
+              {!!p.t[1] && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Tick v={p.t.join()}><T s={12} c={C.muted}>To-dos: {p.t[0]} of {p.t[1]} done</T></Tick></View>}
             </>
           )}
         </View>
@@ -1169,9 +1227,12 @@ function GoalPanel({ g, checks, toggle, onEdit, onEditStep, onLog, onDelete }) {
         )}
         {steps.map((s) => {
           if (s.type === 'habit') return (
-            <View key={s.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, height: 34 }}>
-              <View style={[st.dot, { borderRadius: 6, borderColor: tone[1] }]} />
-              <Pressable onPress={() => onEditStep(s.id)} style={{ flex: 1 }}><T s={14} numberOfLines={1}>{s.name}</T></Pressable>
+            <View key={s.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 40 }}>
+              {/* today's check, same as My Day; a new day starts empty */}
+              <Pressable disabled={!occurs(s, NOW)} onPress={() => toggle(`${NOW}|${s.id}`)} hitSlop={10}>
+                <Box done={isDone(checks, `${NOW}|${s.id}`)} tone={occurs(s, NOW) ? tone[1] : C.line} round size={14} />
+              </Pressable>
+              <View style={{ flex: 1 }}><T s={14} numberOfLines={1}>{s.name}</T><T s={11} c={C.muted} numberOfLines={1}>{summary(s)}</T></View>
               <View style={{ flexDirection: 'row', gap: 3 }}>
                 {WEEKN().map((d) => {
                   const on = occurs(s, d);
@@ -1193,11 +1254,11 @@ function GoalPanel({ g, checks, toggle, onEdit, onEditStep, onLog, onDelete }) {
               <Pressable disabled={!!s.date && s.date > NOW} onPress={() => toggle(k)} hitSlop={10}>
                 <View style={[st.dot, { borderRadius: 3, borderColor: tone[1] }, done && { backgroundColor: tone[1] }]} />
               </Pressable>
-              <Pressable onPress={() => onEditStep(s.id)} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <T s={14} c={done ? C.muted : C.ink} style={{ flex: 1 }} numberOfLines={1}>{s.name}</T>
                 {!!s.subs?.length && !done && <T s={11} c={tone[1]}>{s.subs.filter((x) => x.done).length}/{s.subs.length}</T>}
                 <T s={11} c={!done && s.date < NOW ? MISS : C.muted}>{done ? 'done' : !s.date ? 'own pace' : s.date === NOW ? 'today' : s.date < NOW ? 'missed' : shortDate(dt(s.date))}</T>
-              </Pressable>
+              </View>
             </View>
           );
         })}
@@ -1206,12 +1267,12 @@ function GoalPanel({ g, checks, toggle, onEdit, onEditStep, onLog, onDelete }) {
         <Pressable onPress={onEdit} hitSlop={8} style={[st.logBtn, { paddingHorizontal: 16 }]}><T s={13} f="b" c={C.accent}>{isProject(g) ? 'Edit project' : 'Edit goal'}</T></Pressable>
         <T s={11} c={C.muted}>Swipe left to delete</T>
       </View>
-    </View>
+    </Pressable>
   );
 }
 
 const isProject = (g) => g.kind === 'Finish';
-const newLoose = (type) => ({ s: type === 'habit' ? { ...hb(`own-${Date.now()}`, '', D7(0, 1, 2, 3, 4), '9:00 am'), when: 'Anytime', until: NOW + 30 }
+const newLoose = (type) => ({ s: type === 'habit' ? { ...hb(`own-${Date.now()}`, '', D7(0, 1, 2, 3, 4), '9:00 am'), when: 'Anytime' }
   : { ...mk(`own-${Date.now()}`, '', 'todo', D7(wd(NOW))), date: NOW }, g: null, n: NOW, isNew: true });
 
 function HabitCard({ s, checks, toggle, onEdit }) {
@@ -1245,10 +1306,12 @@ function HabitCard({ s, checks, toggle, onEdit }) {
 function GoalsTab({ goals, loose, checks, toggle, onNew, onEdit, onLog, onDelete, onItem, onDrop, onSubs }) {
   const [side, setSide] = useState(() => (goals.some((g) => g.kind === 'Finish') && !goals.some((g) => g.kind !== 'Finish') ? 'projects' : 'goals'));
   const [open, setOpen] = useState(null); // to-do id dropped down to show its subtasks
+  const [openG, setOpenG] = useState(undefined); // goal card that is open; undefined = default (open if it's the only one)
   const proj = side === 'projects';
   const hab = side === 'habits', tds = side === 'todos';
   const dir = useDir(side, ['goals', 'projects', 'habits', 'todos']);
   const shown = hab || tds ? [] : goals.filter((g) => isProject(g) === proj);
+  const curG = openG === undefined ? (shown.length === 1 ? shown[0].id : null) : openG;
   const tkey = (x) => `${x.date ?? 'pace'}|${x.id}`;
   const all = loose.filter((x) => x.type === 'todo' && x.on);
   const todos = all.filter((x) => !isDone(checks, tkey(x))).sort((a, b) => (a.date ?? 99) - (b.date ?? 99));
@@ -1311,8 +1374,8 @@ function GoalsTab({ goals, loose, checks, toggle, onNew, onEdit, onLog, onDelete
       ) : (
       <Stagger key={side} dir={dir} style={{ paddingHorizontal: 24, paddingTop: 12, gap: 12 }}>
         {!shown.length && <Empty kind="plans" title={proj ? 'Start your first project' : 'Set your first goal'} line={proj ? 'To-dos and a date to finish by.' : 'A habit you keep or a number you move.'} action={proj ? '+ New project' : '+ New goal'} onPress={() => onNew(proj)} />}
-        {shown.map((g) => <SwipeRow key={g.id} onDelete={() => onDelete(g)} label={isProject(g) ? 'Delete\nproject' : 'Delete\ngoal'}><GoalPanel g={g} checks={checks} toggle={toggle} onEdit={() => onEdit(g)} onEditStep={(id) => onEdit(g, id)} onLog={(x) => onLog(g, x)} /></SwipeRow>)}
-        {shown.length > 0 && <Over s={12} style={{ textAlign: 'center' }}>{proj ? 'One piece of the ring per to-do.' : 'Solid ring: habits kept this month. Ring in pieces: one piece per to-do.'}{'\n'}Tap a box to check it{proj ? '' : ' or fix a missed day'}. Tap a name to edit it.</Over>}
+        {shown.map((g) => <SwipeRow key={g.id} onDelete={() => onDelete(g)} label={isProject(g) ? 'Delete\nproject' : 'Delete\ngoal'}><GoalPanel g={g} open={curG === g.id} onToggle={() => { foldNext(); setOpenG(curG === g.id ? null : g.id); }} checks={checks} toggle={toggle} onEdit={() => onEdit(g)} onEditStep={(id) => onEdit(g, id)} onLog={(x) => onLog(g, x)} /></SwipeRow>)}
+        {shown.length > 0 && <Over s={12} style={{ textAlign: 'center' }}>Tap a {proj ? 'project' : 'goal'} to open or close it.{'\n'}{proj ? 'The ring is to-dos done.' : 'The ring is habits kept this month plus to-dos done.'}{'\n'}Tap a box to check it{proj ? '' : ' or fix a missed day'}. Edit with the Edit button.</Over>}
       </Stagger>
       )}
     </ScrollView>
@@ -1348,27 +1411,72 @@ function Chips({ opts, val, set }) {
     </View>
   );
 }
-const TypeTag = ({ type, every }) => (
+const TypeTag = ({ type, every, daily = false }) => (
   <View style={{ paddingVertical: 2, paddingHorizontal: 8, borderRadius: 999, backgroundColor: type === 'habit' ? C.tint : C.seg }}>
-    <T s={11} f="b" c={type === 'habit' ? C.accent : C.muted}>{type !== 'habit' ? 'To-do · once' : every === 'month' ? 'Habit · monthly' : every ? 'Habit · weekly' : 'Habit · repeats'}</T>
+    <T s={11} f="b" c={type === 'habit' ? C.accent : C.muted}>{type !== 'habit' ? 'To-do · once' : every === 'month' ? 'Habit · monthly' : daily ? 'Habit · daily' : every ? 'Habit · weekly' : 'Habit · repeats'}</T>
   </View>
 );
 
+// Is the keyboard up? The goal flow's bottom button turns into "Done" while it is, since number pads have no return key.
+function useKeyboardUp() {
+  const [up, setUp] = useState(false);
+  useEffect(() => {
+    const a = Keyboard.addListener('keyboardWillShow', () => setUp(true)), b = Keyboard.addListener('keyboardWillHide', () => setUp(false));
+    return () => { a.remove(); b.remove(); };
+  }, []);
+  return up;
+}
+// Pickers scroll themselves into view inside the sheet that hosts them.
+const ScrollCtx = createContext(null);
+function useHostScroll() {
+  const sv = useRef(null), y = useRef(0);
+  const [ctx] = useState(() => ({ sv, y }));
+  return { ctx, props: { ref: sv, scrollEventThrottle: 16, onScroll: (e) => { y.current = e.nativeEvent.contentOffset.y; } } };
+}
+function useIntoView() {
+  const host = useContext(ScrollCtx), me = useRef(null);
+  useEffect(() => {
+    const t = setTimeout(() => me.current?.measureInWindow((_x, top, _w, h) => {
+      const over = top + h - (Dimensions.get('window').height - 140); // 140: the sheet's bottom button
+      if (host && over > 0) host.sv.current?.scrollTo({ y: host.y.current + over, animated: true });
+    }), 80);
+    return () => clearTimeout(t);
+  }, []);
+  return me;
+}
+const IntoView = ({ children }) => <View ref={useIntoView()}>{children}</View>;
+// Month, day and year wheels; past days can't be picked. Nothing is set until you tap Confirm.
+function DatePick({ value, min, onConfirm, onCancel }) {
+  const [d, setD] = useState(value || min);
+  const me = useIntoView();
+  return (
+    <View ref={me} style={{ marginTop: 10, paddingBottom: 10, borderRadius: 16, backgroundColor: C.white }}>
+      <DateTimePicker mode="date" display="inline" minimumDate={min} value={d} themeVariant="light" accentColor={C.accent} onChange={(_e, x) => x && setD(x)} />
+      <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 8, paddingBottom: 4 }}>
+        <Pressable onPress={onCancel} style={[st.bigBtn, { flex: 1, height: 46, backgroundColor: C.seg }]}><T s={15} f="b" c={C.ink}>Cancel</T></Pressable>
+        <Pressable onPress={() => onConfirm(d)} style={[st.bigBtn, { flex: 2, height: 46 }]}><T s={15} f="b" c={C.on}>Confirm {yDate(d)}</T></Pressable>
+      </View>
+    </View>
+  );
+}
 // One editor for every step: habit or to-do, which days (or own pace), what time, how long.
-function SchedRow({ s, open, toggle, upd, today = false, num = false }) {
+function SchedRow({ s, open, toggle, upd, today = false, num = false, subs = false }) {
   const [picking, setPicking] = useState(false);
+  const [cal, setCal] = useState(false), [pickLen, setPickLen] = useState(false);
   const habit = s.type === 'habit';
   const nd = free(s);
-  const first = s.days.findIndex((v, j) => v && j > 0);
+  const ti = NOW - WK; // today's index this week; earlier days are past
+  const first = s.days.findIndex((v, j) => v && j >= ti);
   const often = habit ? (s.every === 'month' ? 'month' : 'week') : 'once';
-  const setOften = (v) => upd(v === 'once' ? { type: 'todo', freq: 0, days: nd || anyDays(s) || monthly(s) ? D7() : D7(first > 0 ? first : 1) }
+  const setOften = (v) => upd(v === 'once' ? { type: 'todo', freq: 0, days: nd || anyDays(s) || monthly(s) ? D7() : D7(first >= 0 ? first : ti) }
     : v === 'week' ? { type: 'habit', every: 'week', freq: 0, days: s.days.some(Boolean) ? s.days : D7(1) } : { type: 'habit', every: 'month', dom: s.dom ?? 1 });
   const pace = (!habit && nd) || (often === 'week' && !!s.freq) || (often === 'month' && !s.dom);
   const DOM = [...Array.from({ length: 31 }, (_, i) => i + 1), 'last'];
-  const howVal = habit ? (s.freq ? 'any' : 'set') : nd ? 'pace' : 'day';
-  const setHow = (v) => upd(v === 'any' ? { freq: s.freq || 3 } : v === 'set' ? { freq: 0, days: nd ? D7(1) : s.days } : v === 'pace' ? { days: D7() } : { days: nd ? D7(1) : s.days });
-  // ponytail: to-dos are planned for this week only, so Mon 7 (past) is greyed out; Sunday planning covers next week
-  const tapDay = (i) => (habit ? upd({ days: s.days.map((v, j) => (j === i ? (v ? 0 : 1) : v)) }) : i > 0 && upd({ days: s.days[i] ? D7() : D7(i) }));
+  const later = !habit && !nd && !s.days.some(Boolean); // a to-do on a date past this week
+  const howVal = habit ? (s.freq ? 'any' : s.days.every(Boolean) ? 'daily' : 'set') : nd ? 'pace' : later ? 'date' : 'day';
+  const setHow = (v) => { setCal(v === 'date'); if (v !== 'date') upd(v === 'any' ? { freq: s.freq || 3 } : v === 'daily' ? { freq: 0, days: [1, 1, 1, 1, 1, 1, 1] } : v === 'set' ? { freq: 0, days: nd || s.days.every(Boolean) ? D7(0, 2, 4) : s.days } : v === 'pace' ? { days: D7(), date: undefined } : { days: nd || later ? D7(ti) : s.days, date: undefined }); };
+  // ponytail: to-dos are planned for this week only, so past days are greyed out; Sunday planning covers next week
+  const tapDay = (i) => (habit ? upd({ days: s.days.map((v, j) => (j === i ? (v ? 0 : 1) : v)) }) : i >= ti && upd({ days: s.days[i] ? D7() : D7(i), date: undefined }));
   const timeOpts = [['Anytime', 'No set time'], ['Morning', 'Morning'], ['Afternoon', 'Afternoon'], ['Evening', 'Evening'], ['time', s.when === 'time' ? s.at : 'Pick a time']];
   const setTime = (v) => { upd({ when: v }); setPicking(v === 'time' ? !(s.when === 'time' && picking) : false); };
   return (
@@ -1378,7 +1486,7 @@ function SchedRow({ s, open, toggle, upd, today = false, num = false }) {
           {open ? <TextInput value={s.name} onChangeText={(v) => upd({ name: v })} returnKeyType="done" autoFocus={!s.name} placeholder="Name it" placeholderTextColor={C.muted}
             style={{ flex: 1, fontWeight: '700', fontSize: 15, color: C.ink, padding: 0, borderBottomWidth: 1, borderBottomColor: C.line }} />
             : <T s={15} f="b" style={{ flex: 1 }}>{s.name}</T>}
-          <TypeTag type={s.type} every={s.every} />
+          <TypeTag type={s.type} every={s.every} daily={!s.freq && s.days?.every(Boolean)} />
           <T s={12} c={C.muted}>{open ? '▴' : '▾'}</T>
         </View>
         <View style={[st.sumChip, ownPace(s) && { backgroundColor: C.empty }]}>
@@ -1406,18 +1514,19 @@ function SchedRow({ s, open, toggle, upd, today = false, num = false }) {
               ))}
             </>
           ) : (<>
-          <Lbl>{habit ? 'Which days' : 'When this week'}</Lbl>
-          <Chips opts={habit ? [['set', 'Set days'], ['any', 'Any days, my pace']] : [['day', 'On a day'], ['pace', 'Any time, my pace']]} val={howVal} set={setHow} />
+          <Lbl>{habit ? 'Which days' : 'When'}</Lbl>
+          <Chips opts={habit ? [['daily', 'Every day'], ['set', 'Pick days'], ['any', 'Any days, my pace']] : [['day', 'This week'], ['date', later ? yDate(dt(s.date)) : 'Later date'], ['pace', 'Any time, my pace']]} val={howVal} set={setHow} />
+          {cal && <DatePick value={later ? dt(s.date) : dt(Math.max(NOW, WK + 7))} min={dt(NOW)} onCancel={() => setCal(false)} onConfirm={(d) => { upd({ days: D7(), date: dayNum(d.toLocaleDateString('en-CA')) }) /* num is a prop here */; setCal(false); }} />}
           {habit && !!s.freq && (
             <>
               <Lbl>Times a week</Lbl>
               <Chips opts={[1, 2, 3, 4, 5, 6, 7].map((n) => [n, n === 7 ? 'Every day' : `${n}x`])} val={s.freq} set={(v) => upd({ freq: v })} />
             </>
           )}
-          {howVal !== 'any' && howVal !== 'pace' && (
+          {howVal !== 'any' && howVal !== 'pace' && howVal !== 'date' && !cal && (
             <View style={{ flexDirection: 'row', gap: 5, marginTop: 10 }}>
               {DAYS.map((d, i) => (
-                <Pressable key={i} onPress={() => tapDay(i)} style={[st.dayTog, { height: 46 }, !habit && i === 0 && { opacity: 0.35 }, s.days[i] && { backgroundColor: C.accent }]}>
+                <Pressable key={i} onPress={() => tapDay(i)} style={[st.dayTog, { height: 46 }, !habit && i < ti && { opacity: 0.35 }, s.days[i] && { backgroundColor: C.accent }]}>
                   <T s={13} f="m" c={s.days[i] ? C.white : C.ink}>{d}</T>
                   {!habit && <T s={10} c={s.days[i] ? C.tint : C.muted}>{dt(WK + i).getDate()}</T>}
                 </Pressable>
@@ -1439,15 +1548,45 @@ function SchedRow({ s, open, toggle, upd, today = false, num = false }) {
               <Lbl>Time</Lbl>
               <Chips opts={timeOpts} val={s.when} set={setTime} />
               {s.when === 'time' && picking && (
-                <DateTimePicker mode="time" display="spinner" minuteInterval={5} value={fromAt(s.at)} themeVariant="light" textColor={C.ink}
-                  onChange={(_e, d) => d && upd({ at: toAt(d) })} style={{ height: 160 }} />
+                <IntoView>
+                  <DateTimePicker mode="time" display="spinner" minuteInterval={1} value={fromAt(s.at)} themeVariant="light" textColor={C.ink}
+                    onChange={(_e, d) => d && upd({ at: toAt(d) })} style={{ height: 160 }} />
+                  <Pressable onPress={() => setPicking(false)} style={[st.bigBtn, { height: 46 }]}><T s={15} f="b" c={C.on}>Confirm {s.at}</T></Pressable>
+                </IntoView>
               )}
               {s.when === 'time' && (
                 <>
                   <Lbl>How long</Lbl>
-                  <Chips opts={Object.keys(LEN).map((k) => [k, LEN[k]])} val={s.len} set={(v) => upd({ len: v })} />
+                  <Chips opts={[...Object.keys(LEN).map((k) => [k, LEN[k]]), ['pick', LEN[s.len] ? 'Pick a length' : lenTxt(s.len)]]} val={pickLen || !LEN[s.len] ? 'pick' : s.len}
+                    set={(v) => { setPickLen(v === 'pick'); if (v !== 'pick') upd({ len: v }); }} />
+                  {pickLen && (
+                    <IntoView>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginVertical: 12 }}>
+                        {/* a stepper: iOS's countdown wheel ignores its starting value */}
+                        <Pressable onPress={() => upd({ len: `${Math.max(5, lenMin(s.len) - 5)}m` })} style={[st.bigBtn, { width: 64, height: 52 }]}><T s={24} f="b" c={C.on}>−</T></Pressable>
+                        <T s={22} f="b">{lenTxt(s.len)}</T>
+                        <Pressable onPress={() => upd({ len: `${Math.min(720, lenMin(s.len) + 5)}m` })} style={[st.bigBtn, { width: 64, height: 52 }]}><T s={24} f="b" c={C.on}>+</T></Pressable>
+                      </View>
+                      <Pressable onPress={() => setPickLen(false)} style={[st.bigBtn, { height: 46 }]}><T s={15} f="b" c={C.on}>Confirm {lenTxt(s.len)}</T></Pressable>
+                    </IntoView>
+                  )}
                 </>
               )}
+            </>
+          )}
+          {!habit && subs && ( // the item sheet has its own subtask list
+            <>
+              <Lbl>Subtasks</Lbl>
+              {(s.subs || []).map((x) => (
+                <View key={x.id} style={[st.ckRow, { gap: 10 }]}>
+                  <T s={14} c={C.muted}>•</T>
+                  <TextInput value={x.name} onChangeText={(v) => upd({ subs: s.subs.map((y) => (y.id === x.id ? { ...y, name: v } : y)) })}
+                    onEndEditing={() => !x.name.trim() && upd({ subs: s.subs.filter((y) => y.id !== x.id) })} returnKeyType="done"
+                    style={{ flex: 1, fontSize: 15, color: C.ink, padding: 0 }} />
+                  <Pressable onPress={() => upd({ subs: s.subs.filter((y) => y.id !== x.id) })} hitSlop={10}><T s={15} c={C.muted}>✕</T></Pressable>
+                </View>
+              ))}
+              <AddRow label="Add a subtask" onAdd={(n) => upd({ subs: [...(s.subs || []), { id: `sub-${Date.now()}`, name: n, done: false }] })} />
             </>
           )}
         </>
@@ -1488,16 +1627,17 @@ function NewGoal({ init, focus = null, project = false, used = [], onCancel, onD
   const [ideasKey, setIdeasKey] = useState(undefined);
   const [steps, setSteps] = useState(init?.steps ?? []);
   const [open, setOpen] = useState(focus);
-  const [planNext, setPlanNext] = useState(init ? !!init.planNext : true);
   const [color, setColor] = useState(init?.color ?? Math.max(0, PALETTE.findIndex((_, i) => !used.includes(i))));
   const [err, setErr] = useState('');
+  const kbUp = useKeyboardUp();
+  const host = useHostScroll();
   const setName = (v) => {
     setNameRaw(v); setErr('');
     const g = guess(v);
     if (!picked && g.kind !== 'Finish') setKind(g.kind);
     if (g.kind === 'Number') setNum((n) => ({ ...n, target: g.target, unit: g.unit }));
   };
-  const upd = (id, patch) => setSteps((ss) => ss.map((s) => (s.id === id ? { ...s, ...patch, ...('days' in patch && { date: undefined }) } : s)));
+  const upd = (id, patch) => setSteps((ss) => ss.map((s) => (s.id === id ? { ...s, ...('days' in patch && { date: undefined }), ...patch } : s)));
   const addStep = (type) => (n) => setSteps([...steps, mk(`own-${steps.length}-${n}`, n, type, type === 'habit' ? D7(1) : D7(), 'Anytime')]);
   const next = () => {
     if (step === 1) {
@@ -1516,7 +1656,7 @@ function NewGoal({ init, focus = null, project = false, used = [], onCancel, onD
     }
     if (step === 2) { setSteps((ss) => ss.map((s) => ({ ...s, name: s.name.trim() })).filter((s) => s.name)); return setStep(3); } // a cleared name drops the step
     const named = steps.map((s) => ({ ...s, name: s.name.trim() })).filter((s) => s.name); // a name cleared in step 3 drops the step too
-    onDone(placeGoal({ name: name.trim(), kind, ...num, often, by, until, color, planNext, prev: init }, named, new Set((init?.steps || []).map((s) => s.id))));
+    onDone(placeGoal({ name: name.trim(), kind, ...num, often, by, until, color, planNext: false, prev: init }, named, new Set((init?.steps || []).map((s) => s.id))));
   };
   const heading = { 1: init ? (project ? 'Edit project' : 'Edit goal') : project ? "What's the project?" : 'What are you going for?', 2: project ? 'What needs doing?' : 'What gets you there?', 3: init ? 'Edit steps' : 'Plan this week' }[step];
   const numIn = (k, label) => (
@@ -1531,10 +1671,7 @@ function NewGoal({ init, focus = null, project = false, used = [], onCancel, onD
     <>
       <Chips opts={[['none', none], ['pick', val ? longDate(val) : 'Pick a date']]} val={val || cal === which ? 'pick' : 'none'}
         set={(v) => { if (v === 'none') { setVal(null); setCal(null); } else setCal(cal === which ? null : which); }} />
-      {cal === which && (
-        <DateTimePicker mode="date" display="inline" minimumDate={dt(NOW)} value={val || dt(NOW)} accentColor={C.accent} themeVariant="light"
-          onChange={(_e, d) => { if (d) { setVal(d); setCal(null); } }} />
-      )}
+      {cal === which && <DatePick value={val} min={dt(NOW)} onCancel={() => setCal(null)} onConfirm={(d) => { setVal(d); setCal(null); }} />}
     </>
   );
   const list = (type) => steps.filter((s) => s.type === type);
@@ -1546,11 +1683,15 @@ function NewGoal({ init, focus = null, project = false, used = [], onCancel, onD
         </Pressable>
         <T s={13} c={C.muted}>{step} of 3</T>
       </View>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
-        <T s={26} f="b" style={{ marginTop: 12, }}>{heading}</T>
+      {/* the sheet starts insets.top + 10 below the screen top, and KeyboardAvoidingView measures from its parent */}
+      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={insets.top + 10} style={{ flex: 1 }}>
+      <ScrollCtx.Provider value={host.ctx}>
+      <ScrollView {...host.props} contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
+        <T s={13} f="b" c={C.muted} style={{ marginTop: 8 }}>Today is {dt(NOW).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</T>
+        <T s={26} f="b" style={{ marginTop: 4 }}>{heading}</T>
         {step === 1 && (
           <>
-            <TextInput value={name} onChangeText={setName} placeholder={project ? "Name your project" : "Name your goal"} placeholderTextColor={C.muted} style={st.field} />
+            <TextInput value={name} onChangeText={setName} returnKeyType="done" placeholder={project ? "Name your project" : "Name your goal"} placeholderTextColor={C.muted} style={st.field} />
             {!name && (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
                 {(project ? ['Move apartments', 'Launch the app', 'Plan the trip'] : EXAMPLES).map((e) => <Pressable key={e} onPress={() => setName(e)} style={st.chipOpt}><T s={13} c={C.muted}>{e}</T></Pressable>)}
@@ -1575,9 +1716,11 @@ function NewGoal({ init, focus = null, project = false, used = [], onCancel, onD
               </>
             ) : <Lbl>How will you know it's working?</Lbl>}
             {KINDS.filter(([k]) => !project && k !== 'Finish').map(([k, t, sub]) => (
-              <Pressable key={k} onPress={() => { setKind(k); setPicked(true); setErr(''); }} style={[st.opt, kind === k && st.optOn]}>
-                <T s={15} f="b">{t}</T>
-                <T s={13} c={C.muted}>{sub}</T>
+              <View key={k} style={[st.opt, kind === k && st.optOn]}>
+                <Pressable onPress={() => { setKind(k); setPicked(true); setErr(''); }} style={{ gap: 2 }}>
+                  <T s={15} f="b">{t}</T>
+                  <T s={13} c={C.muted}>{sub}</T>
+                </Pressable>
                 {kind === k && k === 'Number' && (
                   <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
                     {numIn('start', 'Start')}{numIn('target', 'Target')}{numIn('unit', 'Unit')}
@@ -1597,14 +1740,14 @@ function NewGoal({ init, focus = null, project = false, used = [], onCancel, onD
                     {dateField('until', until, setUntil, 'No end')}
                   </>
                 )}
-              </Pressable>
+              </View>
             ))}
           </>
         )}
         {step === 2 && (
           <>
-            <T s={14} c={C.muted} style={{ marginTop: 6 }}>{project ? 'The to-dos that finish it.' : 'Most goals need both: habits you repeat, and to-dos you finish once.'} Tap a name to rename it.</T>
-            {(project ? [['todo', 'To-dos', 'Add a to-do']] : [['habit', 'Habits', 'Add a habit'], ['todo', 'To-dos', 'Add a to-do']]).map(([type, title, add]) => (
+            <T s={14} c={C.muted} style={{ marginTop: 6 }}>{project ? 'The to-dos that finish it, and any habits that help.' : 'Most goals need both: habits you repeat, and to-dos you finish once.'} Tap a name to rename it.</T>
+            {(project ? [['todo', 'To-dos', 'Add a to-do'], ['habit', 'Habits', 'Add a habit']] : [['habit', 'Habits', 'Add a habit'], ['todo', 'To-dos', 'Add a to-do']]).map(([type, title, add]) => (
               <View key={type} style={{ marginTop: 18 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 }}>
                   <T s={16} f="b">{title}</T><TypeTag type={type} />
@@ -1634,23 +1777,18 @@ function NewGoal({ init, focus = null, project = false, used = [], onCancel, onD
             </View>
             <View style={{ gap: 10, marginTop: 6 }}>
               {steps.filter((s) => s.on).map((s) => (
-                <SchedRow key={s.id} s={s} open={open === s.id} toggle={() => setOpen(open === s.id ? null : s.id)} upd={(p) => upd(s.id, p)} num={kind === 'Number'} />
+                <SchedRow key={s.id} s={s} open={open === s.id} toggle={() => setOpen(open === s.id ? null : s.id)} upd={(p) => upd(s.id, p)} num={kind === 'Number'} subs />
               ))}
               {!steps.some((s) => s.on) && <T s={14} c={C.muted}>No steps yet. Go back to add a habit or a to-do.</T>}
-            </View>
-            <View style={[st.sched, { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 16, backgroundColor: C.tint, borderColor: C.tint }]}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <T s={15} f="b">Plan next week on Sunday</T>
-                <T s={12} c={L('#33465F')}>Sun {dt(WK + 6).getDate()} at 7:00 pm: see what's left on this goal and pick next week's to-dos.</T>
-              </View>
-              <Switch value={planNext} onValueChange={setPlanNext} trackColor={{ true: LOOK.dark ? '#1D9E75' : C.accent, false: L('#D3CEC4') }} ios_backgroundColor={L('#D3CEC4')} />
             </View>
           </>
         )}
       </ScrollView>
-      <View style={{ paddingHorizontal: 24, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 16) }}>
-        <Pressable onPress={next} style={st.bigBtn}><T s={16} f="b" c={C.on}>{step === 3 ? (init ? 'Save changes' : 'Add to my week') : 'Next'}</T></Pressable>
+      </ScrollCtx.Provider>
+      <View style={{ paddingHorizontal: 24, paddingTop: 8, paddingBottom: kbUp ? 10 : Math.max(insets.bottom, 16) }}>
+        <Pressable onPress={kbUp ? Keyboard.dismiss : next} style={st.bigBtn}><T s={16} f="b" c={C.on}>{kbUp ? 'Done' : step === 3 ? (init ? 'Save changes' : 'Add to my week') : 'Next'}</T></Pressable>
       </View>
+      </KeyboardAvoidingView>
     </View>
   );
 }
@@ -1678,7 +1816,7 @@ const weekKeys = (steps, from, to) => {
 };
 /* ---------- Rhythm L2 (Dec 16): one big card per goal you swipe through, everything listed under it ---------- */
 const logDay = (l) => l.day ?? NOW;
-const tagTone = (tag) => VERDICT[tag === 'On track' ? 'Better' : tag === 'Stalled' ? 'Same' : 'Slipping'];
+const tagTone = (tag) => VERDICT[tag === 'On track' ? 'Better' : /behind|slipping/i.test(tag) ? 'Slipping' : 'Same'];
 function rhythmOf(g, steps, tone, checks) {
   const base = { g, name: g.name, tone };
   if (g.kind === 'Number') {
@@ -1688,7 +1826,7 @@ function rhythmOf(g, steps, tone, checks) {
       const lastD = log.length ? logDay(log[log.length - 1]) : NOW, span = log.length > 1 ? lastD - logDay(log[0]) : 0;
       const perDay = span > 0 ? (log[0].n - now) / span : 0;
       const eta = perDay > 0 && now > g.target ? lastD + Math.ceil((now - g.target) / perDay) : null;
-      return { ...base, type: 'down', big: commas(now), of: g.unit, value: fmt(now, g.unit), log, eta, tag: now <= g.target || perDay > 0 ? 'On track' : 'Stalled',
+      return { ...base, type: 'down', big: commas(now), of: g.unit, value: fmt(now, g.unit), log, eta, tag: now <= g.target || perDay > 0 ? 'On track' : `${fmt(now - g.target, g.unit)} to go`,
         sub: `${fmt(Math.max(0, g.start - now), g.unit)} down · ${fmt(Math.max(0, now - g.target), g.unit)} to go`,
         note: now <= g.target ? 'You hit your goal' : eta ? `At this pace you hit ${fmt(g.target, g.unit)} around ${shortDate(dt(eta))}` : 'Log a few more times to see your pace',
         action: /^(lb|kg)$/.test(g.unit) ? 'Log weight' : 'Log a number' };
@@ -1784,78 +1922,165 @@ function RVisual({ r, w }) {
     </View>
   );
 }
-function RCard({ r, w, onAct, onEdit }) {
-  const tg = r.tag && tagTone(r.tag), num_ = r.type === 'up' || r.type === 'down';
+/* ---------- Rhythm (Dec 18): a week or month you step back through. Days done or missed, no shading. ---------- */
+const DONE_ONE = (checks, s, d) => isDone(checks, `${d}|${s.id}`);
+// Habit days that count: past days it was due, and today once it's done.
+const dueDays = (s, days, checks) => days.filter((d) => d <= NOW && occurs(s, d) && (d < NOW || DONE_ONE(checks, s, d)));
+function DayCell({ s, d, checks, tone, size }) {
+  const done = DONE_ONE(checks, s, d), due = occurs(s, d), r = Math.round(size * 0.3);
+  if (done) return <View style={{ width: size, height: size, borderRadius: r, backgroundColor: tone[1], alignItems: 'center', justifyContent: 'center' }}><T s={size * 0.5} f="b" c="#FFFFFF">✓</T></View>;
+  if (!due) return <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}><View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: C.line }} /></View>;
+  if (d >= NOW) return <View style={{ width: size, height: size, borderRadius: r, borderWidth: 1.5, borderColor: d === NOW ? tone[1] : C.line }} />;
+  return <View style={{ width: size, height: size, borderRadius: r, borderWidth: 1.5, borderColor: MISS, alignItems: 'center', justifyContent: 'center' }}><T s={size * 0.45} f="b" c={MISS}>✕</T></View>;
+}
+function DayCells({ s, days, checks, tone, size, gap }) {
+  const cells = [...Array(wd(days[0])).fill(null), ...days]; // the month grid starts on its weekday
   return (
-    <View style={{ width: w, minHeight: 330, padding: 20, borderRadius: 26, backgroundColor: C.white, borderWidth: 1.5, borderColor: C.edge, gap: 12 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: r.tone[1] }} />
-        <Pressable onPress={onEdit} hitSlop={8} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <T s={15} f="b" numberOfLines={1} style={{ flexShrink: 1 }}>{r.name}</T>
-          <T s={15} f="b" c={C.muted}>›</T>
-        </Pressable>
-        {tg && <View style={{ paddingVertical: 4, paddingHorizontal: 10, borderRadius: 999, backgroundColor: tg[0] }}><T s={12} f="b" c={tg[1]}>{r.tag}</T></View>}
-      </View>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-        <T s={40} f="b" style={{ lineHeight: 58 }}>{r.big}</T>
-        <T s={15} f="b" c={C.muted} style={{ flexShrink: 1, marginBottom: 12 }}>{r.of}</T>
-      </View>
-      <RVisual r={r} w={w - 40} />
-      <T s={13} c={C.muted} numberOfLines={2} style={{ lineHeight: 18 }}>{r.sub}</T>
-      {r.note && <T s={13} f="m" numberOfLines={2} style={{ lineHeight: 18, marginTop: -6 }}>{r.note}</T>}
-      <View style={{ flex: 1 }} />
-      <Pressable onPress={onAct} style={({ pressed }) => ({ height: 48, borderRadius: 14, backgroundColor: r.tone[1], alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
-        <T s={15} f="b" c="#FFFFFF">{num_ ? `+ ${r.action}` : `${r.action} ›`}</T>
-      </Pressable>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', width: 7 * size + 6 * gap, gap }}>
+      {size < 24 && DN.map((x) => <T key={x} s={9} f="b" c={C.muted} style={{ width: size, textAlign: 'center' }}>{x[0]}</T>)}
+      {cells.map((d, i) => (d == null ? <View key={`p${i}`} style={{ width: size, height: size }} /> : <DayCell key={d} s={s} d={d} checks={checks} tone={tone} size={size} />))}
     </View>
   );
 }
-function RhythmL2({ goals, loose, checks, go, onAmount, onEdit }) {
+function Stat({ big, label, sub, c = C.ink }) {
+  return (
+    <View style={[st.pGroup, { flex: 1, marginHorizontal: 0, paddingVertical: 12, paddingHorizontal: 12 }]}>
+      <T s={24} f="b" c={c}>{big}</T>
+      <T s={12} f="b">{label}</T>
+      {sub ? <T s={11} c={C.muted}>{sub}</T> : null}
+    </View>
+  );
+}
+function TodoLine({ s, g, checks, last, onPress, pick }) {
+  const done = DONE_ONE(checks, s, s.date), late = !done && s.date < NOW, tone = toneOf(g, s);
+  return (
+    <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 50, borderBottomWidth: last ? 0 : 1, borderBottomColor: C.line }}>
+      {pick ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tone[1] }} />
+        : <View style={{ width: 20, height: 20, borderRadius: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: done ? tone[1] : 'transparent', borderWidth: done ? 0 : 1.5, borderColor: late ? MISS : C.line }}>
+          <T s={11} f="b" c={done ? '#FFFFFF' : MISS}>{done ? '✓' : late ? '✕' : ''}</T></View>}
+      <View style={{ flex: 1 }}>
+        <T s={15} f="m" numberOfLines={1}>{s.name}</T>
+        <T s={12} c={late ? MISS : C.muted} numberOfLines={1}>{[pick ? `Was ${shortDate(dt(s.date))}` : s.date === NOW ? 'Today' : shortDate(dt(s.date)), g?.name].filter(Boolean).join(' · ')}</T>
+      </View>
+      {pick ? <View style={{ paddingVertical: 6, paddingHorizontal: 10, borderRadius: 999, backgroundColor: C.ink }}><T s={12} f="b" c="#FFFFFF">Pick a date</T></View> : <T s={15} f="b" c={C.muted}>›</T>}
+    </Pressable>
+  );
+}
+function Rhythm({ go, goals, loose, checks, onAmount, onEdit, onItem, n, setN }) {
   const { width } = useWindowDimensions();
-  const cw = width - 48, gap = 12;
-  const rows = [...goals.map((g) => rhythmOf(g, g.steps, PALETTE[g.color], checks)),
-    ...loose.filter((x) => x.type === 'habit' && !x.only).map((x) => ({ ...rhythmOf({ name: x.name, kind: 'Keep up', loose: true }, [x], toneOf(null, x), checks), s: x }))].map((r) => ({ ...r, checks }));
-  const [i, setI] = useState(0);
-  const ref = useRef(null);
-  const cur = Math.min(i, rows.length - 1);
-  const show = (k) => { setI(k); ref.current?.scrollTo({ x: k * (cw + gap), animated: true }); };
+  const [mode, setMode] = useState('week');
+  const [openG, setOpenG] = useState(null);
+  const at = Math.min(n, NOW), d0 = dt(at);
+  const a = mode === 'week' ? at - wd(at) : at - d0.getDate() + 1;
+  const z = mode === 'week' ? a + 6 : a + new Date(d0.getFullYear(), d0.getMonth() + 1, 0).getDate() - 1;
+  const days = Array.from({ length: z - a + 1 }, (_, i) => a + i), cur = z >= NOW;
+  const all = [...goals.flatMap((g) => g.steps.filter((s) => s.on).map((s) => ({ s, g }))), ...loose.filter((s) => s.on).map((s) => ({ s, g: null }))];
+  const habits = all.filter(({ s }) => s.type === 'habit' && s.only == null && days.some((d) => occurs(s, d) || DONE_ONE(checks, s, d)))
+    .map((x) => { const due = dueDays(x.s, days, checks); return { ...x, due: due.length, done: due.filter((d) => DONE_ONE(checks, x.s, d)).length, any: days.filter((d) => DONE_ONE(checks, x.s, d)).length }; });
+  const todos = all.filter(({ s }) => s.type === 'todo' && s.date >= a && s.date <= z).sort((x, y) => x.s.date - y.s.date);
+  const late = all.filter(({ s }) => s.type === 'todo' && s.date != null && s.date < NOW && !DONE_ONE(checks, s, s.date)).sort((x, y) => y.s.date - x.s.date);
+  const hd = habits.reduce((t, h) => t + h.done, 0), ht = habits.reduce((t, h) => t + h.due, 0);
+  const td = todos.filter(({ s }) => DONE_ONE(checks, s, s.date)).length;
+  const rows = goals.map((g) => {
+    const r = { ...rhythmOf(g, g.steps, PALETTE[g.color], checks), checks };
+    if (r.type === 'habit') { // keep-up goals read the period you're looking at
+      const hs = habits.filter((h) => h.g === g), dn = hs.reduce((t, h) => t + h.done, 0), tt = hs.reduce((t, h) => t + h.due, 0);
+      Object.assign(r, { value: tt ? `${Math.round((100 * dn) / tt)}%` : 'Nothing due', tag: tt ? (dn / tt >= 0.7 ? 'On track' : 'Slipping') : null, sub: tt ? `${dn} of ${tt} habit days done` : r.sub });
+    }
+    return r;
+  });
+  const big = mode === 'week' ? Math.floor((width - 48 - 32 - 6 * 6) / 7) : 18, gap = mode === 'week' ? 6 : 4;
+  const go_ = (d) => setN(Math.min(d, NOW));
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: DOCK_SPACE }}>
       <Header kicker="Are you on track?" title="Rhythm" />
-      {!rows.length ? <Empty kind="rhythm" style={{ marginHorizontal: 24, marginTop: 20 }} title="Find your rhythm" line="Add a goal or habit to see how it's going." action="Go to Plans" onPress={() => go('goals')} /> : <>
-      <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} snapToInterval={cw + gap} decelerationRate="fast" disableIntervalMomentum
-        contentContainerStyle={{ paddingHorizontal: 24, gap, paddingTop: 14 }} onMomentumScrollEnd={(e) => setI(Math.round(e.nativeEvent.contentOffset.x / (cw + gap)))}>
-        {rows.map((r) => <RCard key={r.name} r={r} w={cw} onEdit={() => onEdit(r)} onAct={() => (r.type === 'up' || r.type === 'down' ? onAmount(r.g) : go('goals'))} />)}
-      </ScrollView>
-      <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: 14 }}>
-        {rows.map((r, k) => <View key={r.name} style={{ width: k === cur ? 18 : 6, height: 6, borderRadius: 3, backgroundColor: '#FFFFFF', opacity: k === cur ? 1 : 0.5 }} />)}
+      {!goals.length && !loose.length ? <Empty kind="rhythm" style={{ marginHorizontal: 24, marginTop: 20 }} title="Find your rhythm" line="Add a goal or habit to see how it's going." action="Go to Plans" onPress={() => go('goals')} /> : <>
+      <Seg tone={creamTone('rhythm')} opts={[['week', 'Week'], ['month', 'Month']]} val={mode} set={setMode} />
+      <Stepper view={mode} n={at} setN={go_} />
+      <View style={{ flexDirection: 'row', gap: 10, marginHorizontal: 24, marginTop: 14 }}>
+        <Stat big={ht ? `${Math.round((100 * hd) / ht)}%` : '–'} label="Habits kept" sub={ht ? `${hd} of ${ht} days` : 'None due yet'} />
+        <Stat big={`${td}/${todos.length}`} label="To-dos done" sub={cur ? 'so far' : null} />
+        <Stat big={`${late.length}`} label="Need a date" c={late.length ? MISS : C.ink} sub={late.length ? 'missed' : 'all set'} />
       </View>
-      <Over s={12} f="k" style={{ marginHorizontal: 24, marginTop: 20, marginBottom: 8 }}>Everything · tap one to see it above</Over>
-      <View style={[st.pGroup, { paddingHorizontal: 0 }]}>
-        {rows.map((r, k) => {
-          const tg = r.tag && tagTone(r.tag);
+      {late.length > 0 && <>
+        <PLabel>These need a new date · {late.length}</PLabel>
+        <View style={st.pGroup}>{late.map((x, k) => <TodoLine key={x.s.id} {...x} checks={checks} pick last={k === late.length - 1} onPress={() => onItem(x.s, x.g)} />)}</View>
+      </>}
+      {rows.length > 0 && <>
+        <PLabel>Goals and projects</PLabel>
+        <View style={st.pGroup}>
+          {rows.map((r, k) => {
+            const tg = r.tag && tagTone(r.tag), open = openG === r.g.id, numeric = r.type === 'up' || r.type === 'down';
+            return (
+              <Pressable key={r.g.id} onPress={() => { springNext('opacity'); setOpenG(open ? null : r.g.id); }} style={{ paddingVertical: 14, gap: 12, borderBottomWidth: k < rows.length - 1 ? 1 : 0, borderBottomColor: C.line }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: r.tone[1] }} />
+                  <View style={{ flex: 1 }}>
+                    <T s={15} f="m" numberOfLines={1}>{r.name}</T>
+                    <T s={12} c={C.muted} numberOfLines={1}>{r.value}</T>
+                  </View>
+                  {tg && <View style={{ paddingVertical: 3, paddingHorizontal: 8, borderRadius: 999, backgroundColor: tg[0] }}><T s={11} f="b" c={tg[1]}>{r.tag}</T></View>}
+                  <T s={12} c={C.muted}>{open ? '▴' : '▾'}</T>
+                </View>
+                {open && <>
+                  {r.type !== 'habit' && <RVisual r={r} w={width - 48 - 32} />}
+                  {r.type === 'habit' && habits.filter((h) => h.g === r.g).map((h) => (
+                    <View key={h.s.id} style={{ gap: 6 }}>
+                      <T s={13} f="m" c={C.muted}>{h.s.name}</T>
+                      <DayCells s={h.s} days={days} checks={checks} tone={r.tone} size={big} gap={gap} />
+                    </View>
+                  ))}
+                  <T s={13} c={C.muted} style={{ lineHeight: 18 }}>{r.sub}</T>
+                  {r.note && <T s={13} f="m" style={{ lineHeight: 18, marginTop: -6 }}>{r.note}</T>}
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    {numeric && <Pressable onPress={() => onAmount(r.g)} style={{ flex: 1, height: 42, borderRadius: 12, backgroundColor: r.tone[1], alignItems: 'center', justifyContent: 'center' }}><T s={14} f="b" c="#FFFFFF">+ {r.action}</T></Pressable>}
+                    <Pressable onPress={() => onEdit(r)} style={{ flex: 1, height: 42, borderRadius: 12, borderWidth: 1.5, borderColor: C.line, alignItems: 'center', justifyContent: 'center' }}><T s={14} f="b">Edit {isProject(r.g) ? 'project' : 'goal'}</T></Pressable>
+                  </View>
+                </>}
+              </Pressable>
+            );
+          })}
+        </View>
+      </>}
+      <PLabel>Habits · {cur ? (mode === 'week' ? 'this week' : 'this month') : 'then'}</PLabel>
+      <View style={[st.pGroup, { paddingVertical: 6 }]}>
+        {mode === 'week' && <View style={{ flexDirection: 'row', gap, paddingTop: 8 }}>{DN.map((x, i) => <T key={x} s={11} f="b" c={a + i === NOW ? C.accent : C.muted} style={{ width: big, textAlign: 'center' }}>{x[0]}</T>)}</View>}
+        {!habits.length && <T s={14} c={C.muted} style={{ paddingVertical: 14 }}>No habits in this {mode}.</T>}
+        {habits.map((h, k) => {
+          const tone = toneOf(h.g, h.s), count = anyDays(h.s) ? `${h.any} done` : h.due ? `${h.done} of ${h.due}` : '';
+          const name = (
+            <View style={{ flex: 1, gap: 2 }}>
+              <T s={15} f="m" numberOfLines={2}>{h.s.name}</T>
+              <T s={12} c={C.muted} numberOfLines={1}>{[h.g?.name, count].filter(Boolean).join(' · ')}</T>
+            </View>
+          );
           return (
-            <Pressable key={r.name} onPress={() => show(k)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 54, paddingHorizontal: 16,
-              borderBottomWidth: k < rows.length - 1 ? 1 : 0, borderBottomColor: C.line, opacity: k === cur ? 0.45 : 1 }}>
-              <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: r.tone[1] }} />
-              <T s={15} f="m" numberOfLines={1} style={{ flex: 1 }}>{r.name}</T>
-              <T s={14} f="b" c={C.muted}>{r.value}</T>
-              {tg && <View style={{ paddingVertical: 3, paddingHorizontal: 8, borderRadius: 999, backgroundColor: tg[0] }}><T s={11} f="b" c={tg[1]}>{r.tag}</T></View>}
+            <Pressable key={h.s.id} onPress={() => onItem(h.s, h.g)} style={{ paddingVertical: 12, gap: 8, borderBottomWidth: k < habits.length - 1 ? 1 : 0, borderBottomColor: C.line, flexDirection: mode === 'week' ? 'column' : 'row', alignItems: mode === 'week' ? 'stretch' : 'flex-start' }}>
+              {name}
+              <DayCells s={h.s} days={days} checks={checks} tone={tone} size={big} gap={gap} />
             </Pressable>
           );
         })}
-      </View></>}
+      </View>
+      <PLabel>To-dos · {cur ? (mode === 'week' ? 'this week' : 'this month') : 'then'}</PLabel>
+      <View style={st.pGroup}>
+        {!todos.length && <T s={14} c={C.muted} style={{ paddingVertical: 14 }}>No to-dos with a date in this {mode}.</T>}
+        {todos.map((x, k) => <TodoLine key={x.s.id} {...x} checks={checks} last={k === todos.length - 1} onPress={() => onItem(x.s, x.g)} />)}
+      </View>
+      <T s={12} c={C.muted} style={[{ marginHorizontal: 24, marginTop: 14, lineHeight: 17 }, LOOK.frost && { color: C.photo }]}>✓ done · ✕ missed · empty box still to come · dot means not planned that day. Tap a habit or to-do to open it.</T>
+      </>}
     </ScrollView>
   );
 }
 // Money and number goals: a keypad sheet instead of the Alert.prompt.
 function AmountSheet({ g, onClose, onAdd }) {
   const insets = useSafeAreaInsets();
-  const money = g.unit === '$', down = g.target < g.start, last = g.log[0]?.n ?? g.start, tone = PALETTE[g.color];
-  const [v, setV] = useState(money ? '100' : '');
+  const mine = g.log.find((l) => logDay(l) === NOW), rest = g.log.filter((l) => l !== mine); // one number a day: today's is edited, not added to
+  const money = g.unit === '$', down = g.target < g.start, last = rest[0]?.n ?? g.start, tone = PALETTE[g.color];
+  const [v, setV] = useState(mine ? String(mine.n) : money ? '100' : '');
   const [fresh, setFresh] = useState(true);
   const x = parseFloat(v) || 0;
-  const ng = x > 0 ? numberize({ ...g, log: [{ n: x }, ...g.log] }) : null;
+  const ng = x > 0 ? numberize({ ...g, log: [{ n: x }, ...rest] }) : null;
   const press = (k) => {
     const s = fresh ? '' : v;
     setFresh(false);
@@ -1866,7 +2091,7 @@ function AmountSheet({ g, onClose, onAdd }) {
   return (
     <View style={{ flex: 1, backgroundColor: C.sheet, paddingTop: 22, paddingBottom: insets.bottom + 14, paddingHorizontal: 24 }}>
       <Pressable onPress={onClose} hitSlop={10} style={{ alignSelf: 'flex-start' }}><T s={15} c={C.muted}>Cancel</T></Pressable>
-      <T s={17} f="b" style={{ textAlign: 'center', marginTop: 10 }}>{money ? `Add money to ${g.name}` : down ? `Log ${g.name}` : `Add to ${g.name}`}</T>
+      <T s={17} f="b" style={{ textAlign: 'center', marginTop: 10 }}>{mine ? `Edit today's number for ${g.name}` : money ? `Add money to ${g.name}` : down ? `Log ${g.name}` : `Add to ${g.name}`}</T>
       <T s={48} f="b" c={v ? C.ink : C.muted} style={{ textAlign: 'center', lineHeight: 72, marginTop: 14 }}>{money ? `$${v || '0'}` : `${v || commas(last)} ${g.unit}`}</T>
       {money && (
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
@@ -1886,15 +2111,10 @@ function AmountSheet({ g, onClose, onAdd }) {
         </View>
       ))}
       <Pressable disabled={!(x > 0)} onPress={() => onAdd(x)} style={{ height: 54, borderRadius: 16, marginTop: 10, backgroundColor: tone[1], opacity: x > 0 ? 1 : 0.4, alignItems: 'center', justifyContent: 'center' }}>
-        <T s={16} f="b" c="#FFFFFF">{x > 0 ? `${down ? 'Log' : 'Add'} ${fmt(x, g.unit)}` : money ? 'Type an amount' : 'Type your number'}</T>
+        <T s={16} f="b" c="#FFFFFF">{x > 0 ? `${mine ? 'Update to' : down ? 'Log' : 'Add'} ${fmt(x, g.unit)}` : money ? 'Type an amount' : 'Type your number'}</T>
       </Pressable>
     </View>
   );
-}
-
-/* ---------- Rhythm ---------- */
-function Rhythm({ go, goals, loose, checks, onAmount, onEdit }) {
-  return <RhythmL2 goals={goals} loose={loose} checks={checks} go={go} onAmount={onAmount} onEdit={onEdit} />;
 }
 
 function MyDay({ view, setView, n, setN, go, ...data }) {
@@ -2006,6 +2226,7 @@ function Profile({ me, setMe, onEditMe, toast, goals, loose, checks, acts }) {
           </LinearGradient></Defs>
           <Rect width="10" height="10" fill="url(#pfade)" />
         </Svg>
+        <Image source={PW_ICON} style={{ position: 'absolute', top: insets.top + 12, left: 24, width: 28, height: 28, borderRadius: 7 }} />
       </View>
       <Stagger>
       <View style={{ alignItems: 'center', marginTop: -62 }}>
@@ -2093,7 +2314,7 @@ function ProfileSheet({ me, onClose, onSave }) {
   const [m, setM] = useState(me);
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: C.sheet }]}>
-      <View style={[st.flowTop, { paddingTop: 22 }]}>
+      <View style={[st.flowTop, { paddingTop: 22, paddingBottom: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.edge }]}>
         <Pressable onPress={onClose} hitSlop={10}><T s={15} c={C.muted}>Cancel</T></Pressable>
         <T s={15} f="b">Edit profile</T>
         <Pressable onPress={() => onSave({ ...m, name: m.name.trim() || me.name })} hitSlop={10}><T s={15} f="b" c={C.accent}>Save</T></Pressable>
@@ -2333,15 +2554,17 @@ function ItemSheet({ item, checks, toggle, onClose, onSave, onRemove, onGoal }) 
   const [draft, setDraft] = useState('');
   const [open, setOpen] = useState(!!isNew); // summary first: the schedule opens on tap
   const subs = s.subs || [], tone = toneOf(g, s)[1];
+  const host = useHostScroll();
   const addSub = (t = draft) => { const name = t.trim(); if (!name) return; springNext(); setS((v) => ({ ...v, subs: [...(v.subs || []), { id: `sub-${Date.now()}`, name, done: false }] })); setDraft(''); };
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: C.sheet }]}>
-      <View style={[st.flowTop, { paddingTop: 22 }]}>
+      <View style={[st.flowTop, { paddingTop: 22, paddingBottom: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.edge }]}>
         <Pressable onPress={onClose} hitSlop={10}><T s={15} c={C.muted}>Cancel</T></Pressable>
         <T s={15} f="b">{isNew ? (s.type === 'habit' ? 'New habit' : 'New to-do') : 'Edit'}</T>
         <Pressable onPress={() => onSave(s, today)} hitSlop={10}><T s={15} f="b" c={C.accent}>Save</T></Pressable>
       </View>
-      <ScrollView scrollEnabled={!lock} contentContainerStyle={{ padding: 24, paddingBottom: 80 }} keyboardShouldPersistTaps="handled">
+      <ScrollCtx.Provider value={host.ctx}>
+      <ScrollView {...host.props} scrollEnabled={!lock} contentContainerStyle={{ padding: 24, paddingTop: 28, paddingBottom: 80 }} keyboardShouldPersistTaps="handled">
         {!isNew && <T s={28} f="b" numberOfLines={2}>{s.name || 'Untitled'}</T>}
         {g ? (
           <Pressable onPress={() => onGoal(g)} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: isNew ? 0 : 6 }}>
@@ -2350,6 +2573,9 @@ function ItemSheet({ item, checks, toggle, onClose, onSave, onRemove, onGoal }) 
             <T s={14} f="b" c={C.accent}>· Edit {isProject(g) ? 'project' : 'goal'} ›</T>
           </Pressable>
         ) : <T s={13} c={C.muted} style={{ marginTop: isNew ? 0 : 6 }}>Not part of a goal</T>}
+        <Lbl>Notes</Lbl>
+        <TextInput value={s.note || ''} onChangeText={(v) => setS((x) => ({ ...x, note: v }))} multiline placeholder="What is it? Anything to remember?" placeholderTextColor={C.muted}
+          style={{ backgroundColor: C.white, borderRadius: 16, borderWidth: 1, borderColor: C.edge, padding: 14, paddingTop: 12, minHeight: 72, fontSize: 15, color: C.ink, textAlignVertical: 'top' }} />
         {!isNew && item.s.type === 'habit' && (
           <>
             <Lbl>History</Lbl>
@@ -2386,8 +2612,8 @@ function ItemSheet({ item, checks, toggle, onClose, onSave, onRemove, onGoal }) 
         {!g && s.type === 'habit' && (
           <>
             <Lbl>Ends</Lbl>
-            <Chips opts={[[ME, `End of ${monName(NOW)}`], [ME + new Date(dt(ME + 1).getFullYear(), dt(ME + 1).getMonth() + 1, 0).getDate(), `End of ${monName(ME + 1)}`], [NOW + 30, 'In 30 days'], [NOW + 90, 'In 90 days']]} val={s.until} set={(v) => setS((x) => ({ ...x, until: v }))} />
-            <T s={12} c={C.muted} style={{ marginTop: 8 }}>{s.until ? `Last day ${longDate(dt(s.until))}. You can keep it going then.` : 'Pick when it ends.'}</T>
+            <Chips opts={[['none', 'No end'], [ME, `End of ${monName(NOW)}`], [ME + new Date(dt(ME + 1).getFullYear(), dt(ME + 1).getMonth() + 1, 0).getDate(), `End of ${monName(ME + 1)}`], [NOW + 30, 'In 30 days'], [NOW + 90, 'In 90 days']]} val={s.until ?? 'none'} set={(v) => setS((x) => ({ ...x, until: v === 'none' ? undefined : v }))} />
+            <T s={12} c={C.muted} style={{ marginTop: 8 }}>{s.until ? `Last day ${longDate(dt(s.until))}. You can keep it going then.` : 'Keeps going every week until you stop it.'}</T>
           </>
         )}
         {!g && (
@@ -2405,6 +2631,7 @@ function ItemSheet({ item, checks, toggle, onClose, onSave, onRemove, onGoal }) 
         )}
         {!isNew && (!g || s.type === 'todo') && <Pressable onPress={onRemove} style={{ marginTop: 28, alignItems: 'center' }}><T s={14} f="m" c={MISS}>{item.s.type === 'todo' ? 'Delete to-do' : 'Remove'}</T></Pressable>}
       </ScrollView>
+      </ScrollCtx.Provider>
     </View>
   );
 }
@@ -3094,7 +3321,7 @@ function ObStepEdit({ s, tone, set }) {
       </View>
       {s.when === 'time' && <>
         <Text style={ob.editLbl}>How long</Text>
-        <View style={ob.chipRow}>{(['15m', '30m', '1h'].includes(s.len) ? ['15m', '30m', '1h'] : ['15m', '30m', s.len, '1h']).map((l) => chip(s.len === l, LEN[l], () => set({ len: l })))}</View>
+        <View style={ob.chipRow}>{(['15m', '30m', '1h'].includes(s.len) ? ['15m', '30m', '1h'] : ['15m', '30m', s.len, '1h']).map((l) => chip(s.len === l, lenTxt(l), () => set({ len: l })))}</View>
       </>}
     </View>
   );

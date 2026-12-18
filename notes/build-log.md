@@ -51,3 +51,5 @@ One line per commit, written by a git hook. Raw material for posts.
 - 2026-10-11 · `8aa8f0d` — Log the day's commits
 - 2026-10-31 · `b2eb5ad` — Add Notes and the brain-dump Edge Function
 - 2026-12-09 · `0407727` — Subscription-only for new accounts
+- 2026-12-17 · `79d46e3` — Frost: the washi Frost look becomes the app (1.3.0)
+- 2026-12-18 · `27e8f8b` — Remove the "Heading out now" notification button

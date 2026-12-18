@@ -14,7 +14,7 @@ import * as api from '@/lib/frostApi';
 import { FREE_HABITS, FREE_TODOS, showUpgrade, useIsPro } from '@/lib/pro';
 import { applyOptimistic, revert } from './logic';
 import {
-  C, backdrop, setNow, isProject, dt, longDate, shortDate, fmt, numberize, itemsOn, isDone, occurs, td, hm,
+  C, backdrop, setNow, isProject, dt, longDate, shortDate, fmt, numberize, itemsOn, isDone, occurs, hm,
   springNext, easeNext, Sky, Sheet, Toast, Dock, DOCK_H, NewGoal, FocusSheet, AmountSheet, ItemSheet, NO,
 } from './ui';
 
@@ -160,7 +160,7 @@ export function FrostProvider({ children }) {
     if (!c.name) return setItem(null);
     const adding = isNew || !o.ref || (o.ref.kind === 'todo') !== (c.type === 'todo');
     if (adding && overFree({ habits: c.type === 'habit' ? 1 : 0, todos: c.type === 'todo' ? 1 : 0 })) return;
-    if (c.type === 'todo') c.date = c.days.join() === o.days.join() && o.type === 'todo' ? o.date : c.days.some(Boolean) ? WK + c.days.indexOf(1) : undefined;
+    if (c.type === 'todo') c.date = !c.days.some(Boolean) ? c.date : c.days.join() === o.days.join() && o.type === 'todo' ? o.date : WK + c.days.indexOf(1); // no day this week: keep the picked later date (or none = own pace)
     else if (isNew) c.from = d;
     springNext(); // a new one pops in; a changed time springs the row into its new slot
     if (isNew || !o.ref || (o.ref.kind === 'todo') !== (c.type === 'todo')) {
@@ -208,10 +208,6 @@ export function FrostProvider({ children }) {
       }
       for (const [id, p] of was) if (!steps.some((s) => s.id === id)) await api.deleteStep(userId, p);
     });
-    if (goal.planNext && !dataRef.current.loose.some((s) => s.name === 'Plan next week' && s.date === WK + 6)) {
-      const s = fresh(td(WK + 6, 'Plan next week', '7:00 pm'));
-      run({ t: 'step', goalId: null, step: s, prev: null }, () => api.saveStep(userId, s, null, anchors, true));
-    }
     setToast({ ...r.toast, week: true });
     if (!editing) { go('my', 'day'); setN(today); }
     closeFlow();
@@ -233,7 +229,7 @@ export function FrostProvider({ children }) {
   };
   const logAmount = (g, x) => {
     const entry = { d: shortDate(dt(today)), n: x, day: today };
-    run({ t: 'log', goalId: g.id, entry }, () => api.addGoalLog(userId, g.id, today, x));
+    run({ t: 'log', goalId: g.id, entry, prev: g.log.filter((l) => l.day === today) }, () => api.addGoalLog(userId, g.id, today, x));
   };
   const amountG = data.goals.find((g) => g.id === amount);
   const addAmount = (g, x) => {
@@ -241,7 +237,7 @@ export function FrostProvider({ children }) {
     if (k && !isDone(dataRef.current.checks, k)) toggle(k); // logging today's number also checks off today's Weigh in
     logAmount(g, x);
     setAmount(null);
-    setToast({ title: g.unit === '$' ? `Added ${fmt(x, '$')}` : `Logged ${fmt(x, g.unit)}`, sub: `${g.name}: ${numberize({ ...g, log: [{ n: x, day: today }, ...g.log] }).note}` });
+    setToast({ title: g.unit === '$' ? `Added ${fmt(x, '$')}` : `Logged ${fmt(x, g.unit)}`, sub: `${g.name}: ${numberize({ ...g, log: [{ n: x, day: today }, ...g.log.filter((l) => l.day !== today)] }).note}` });
   };
 
   const todays = itemsOn(data.goals, data.loose, today), focusItem = focusKey && todays.find((x) => x.key === focusKey);
@@ -284,9 +280,9 @@ export function TabEnter({ children }) {
   const enter = useRef(new Animated.Value(1)).current;
   const first = useRef(true);
   useFocusEffect(useCallback(() => {
-    if (first.current) { first.current = false; return; }
-    enter.setValue(0);
-    Animated.spring(enter, { toValue: 1, stiffness: 240, damping: 15, mass: 1, useNativeDriver: true }).start();
+    if (first.current) first.current = false;
+    else Animated.spring(enter, { toValue: 1, stiffness: 240, damping: 15, mass: 1, useNativeDriver: true }).start();
+    return () => enter.setValue(0); // hide on the way out, so coming back never shows one full frame before the slide-in
   }, []));
   return (
     <Animated.View style={{ flex: 1, opacity: enter.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }),

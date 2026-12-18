@@ -23,6 +23,7 @@ export type FStep = {
   skip?: number[];
   only?: number;
   subs?: FSub[];
+  note?: string; // what it is, in your own words
   color?: number;
   asks?: boolean;
 };
@@ -138,7 +139,7 @@ export function toFrost(rows: FrostRows, anchorList: Anchor[], tz = 'UTC'): FDat
       freq: monthly ? 0 : sc.per_week ?? 0, every: monthly ? 'month' : 'week', dom: sc.day_of_month === -1 ? 'last' : sc.day_of_month ?? 1,
       // no start saved (older habits) = the day it was made, so days before it don't count as missed
       from: sc.starts_on ? dayNum(sc.starts_on) : todayNum(tz, new Date(sc.created_at)), ...(sc.ends_on ? { until: dayNum(sc.ends_on) } : {}),
-      ...(sc.goal_id ? {} : { color: nearestColor(h.color) }),
+      ...(sc.goal_id ? {} : { color: nearestColor(h.color) }), ...(sc.note ? { note: sc.note } : {}),
     };
     const skip = rows.skips.filter((x) => x.habit_schedule_id === sc.id).map((x) => dayNum(x.local_date));
     const moves = rows.moves.filter((x) => x.habit_schedule_id === sc.id);
@@ -168,7 +169,7 @@ export function toFrost(rows: FrostRows, anchorList: Anchor[], tz = 'UTC'): FDat
       id: t.id, ref: { kind: 'todo', id: t.id, ...(t.anchor_id ? { anchorId: t.anchor_id } : {}) },
       name: t.title, type: 'todo', days, ...moment(t.moment_mode, t.at_time, t.anchor_id, anchors), len: lenOf(t.duration_minutes),
       on: true, freq: 0, every: 'week', dom: 1, ...(date != null ? { date } : {}),
-      ...(subsOf.has(t.id) ? { subs: subsOf.get(t.id) } : {}), ...(t.goal_id ? {} : { color: nearestColor(t.color) }),
+      ...(subsOf.has(t.id) ? { subs: subsOf.get(t.id) } : {}), ...(t.goal_id ? {} : { color: nearestColor(t.color) }), ...(t.note ? { note: t.note } : {}),
     };
     if (t.done_on) checks[`${date ?? 'pace'}|${t.id}`] = true;
     put(t.goal_id, s);
@@ -224,7 +225,7 @@ export function stepWrite(step: FStep, goalId: string | null, userId: string, an
       todo: {
         title: name, user_id: userId, goal_id: goalId, unscheduled: step.date == null,
         ...(step.date != null ? { day: localDate(step.date) } : {}),
-        moment_mode: mode, at_time, anchor_id, duration_minutes, color: hex,
+        moment_mode: mode, at_time, anchor_id, duration_minutes, color: hex, note: step.note?.trim() || null,
       },
       ...(step.subs ? { steps: step.subs.map((x, position) => ({ todo_id: step.ref.id, user_id: userId, title: x.name, position, done_on: x.done ? new Date().toLocaleDateString('en-CA') : null })) } : {}),
     };
@@ -241,6 +242,7 @@ export function stepWrite(step: FStep, goalId: string | null, userId: string, an
       day_of_month: monthly ? (step.dom === 'last' ? -1 : step.dom) : null,
       starts_on: step.from != null ? localDate(step.from) : null,
       ends_on: step.until != null ? localDate(step.until) : null,
+      note: step.note?.trim() || null,
     },
   };
 }

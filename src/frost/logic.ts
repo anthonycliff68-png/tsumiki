@@ -9,7 +9,7 @@ export type Op =
   | { t: 'day'; goalId: string | null; stepId: string; n: number; copy?: FStep } // off one day (+ a one-day copy for a move)
   | { t: 'goal'; goal: FGoal; prev: FGoal | null }
   | { t: 'dropGoal'; goal: FGoal; index: number }
-  | { t: 'log'; goalId: string; entry: LogEntry };
+  | { t: 'log'; goalId: string; entry: LogEntry; prev: LogEntry[] }; // one number a day: prev = what it replaced that day
 
 const withSteps = (d: FData, goalId: string | null, f: (steps: FStep[]) => FStep[]): FData =>
   goalId == null ? { ...d, loose: f(d.loose) } : { ...d, goals: d.goals.map((g) => (g.id === goalId ? { ...g, steps: f(g.steps) } : g)) };
@@ -26,7 +26,7 @@ export function applyOptimistic(d: FData, op: Op): FData {
     ]);
     case 'goal': return { ...d, goals: op.prev ? d.goals.map((g) => (g.id === op.prev!.id ? op.goal : g)) : [op.goal, ...d.goals] };
     case 'dropGoal': return { ...d, goals: d.goals.filter((g) => g.id !== op.goal.id) };
-    case 'log': return { ...d, goals: d.goals.map((g) => (g.id === op.goalId ? { ...g, log: [op.entry, ...g.log] } : g)) };
+    case 'log': return { ...d, goals: d.goals.map((g) => (g.id === op.goalId ? { ...g, log: [op.entry, ...g.log.filter((l) => l.day !== op.entry.day)] } : g)) };
   }
 }
 
@@ -45,7 +45,7 @@ export function revert(d: FData, op: Op): FData {
       }));
     case 'goal': return { ...d, goals: op.prev ? d.goals.map((g) => (g.id === op.goal.id ? op.prev! : g)) : d.goals.filter((g) => g.id !== op.goal.id) };
     case 'dropGoal': return { ...d, goals: insertAt(d.goals, op.index, op.goal) };
-    case 'log': return { ...d, goals: d.goals.map((g) => (g.id === op.goalId ? { ...g, log: g.log.filter((l) => l !== op.entry) } : g)) };
+    case 'log': return { ...d, goals: d.goals.map((g) => (g.id === op.goalId ? { ...g, log: [...op.prev, ...g.log.filter((l) => l !== op.entry)] } : g)) };
   }
 }
 

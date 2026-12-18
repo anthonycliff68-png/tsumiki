@@ -96,6 +96,8 @@ export async function clearDay(step: FStep, n: number): Promise<void> {
 }
 
 export async function addGoalLog(userId: string, goalId: string, n: number, amount: number): Promise<void> {
+  // one number a day: logging again replaces that day's number
+  ok(await supabase.from('goal_logs').delete().eq('goal_id', goalId).eq('local_date', localDate(n)));
   ok(await supabase.from('goal_logs').insert({ goal_id: goalId, user_id: userId, local_date: localDate(n), amount }));
 }
 
