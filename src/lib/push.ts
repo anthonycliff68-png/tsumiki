@@ -13,10 +13,9 @@ import { supabase } from '@/lib/supabase';
  * soft when either is missing, so the app still runs without them.
  */
 
-/** The category the OS uses to draw "Check in" and "Heading out now". */
+/** The category the OS uses to draw "Check in". */
 export const HABIT_CATEGORY = 'habit';
 export const ACTION_CHECK_IN = 'check-in';
-export const ACTION_HEADING_OUT = 'heading-out';
 
 export type PushRegistration =
   | { ok: true; token: string }
@@ -28,11 +27,6 @@ export async function registerCategories(): Promise<void> {
     {
       identifier: ACTION_CHECK_IN,
       buttonTitle: 'Check in',
-      options: { opensAppToForeground: false },
-    },
-    {
-      identifier: ACTION_HEADING_OUT,
-      buttonTitle: 'Heading out now',
       options: { opensAppToForeground: false },
     },
   ]);
@@ -51,7 +45,7 @@ export async function registerForPush(userId: string): Promise<PushRegistration>
   // First, and outside everything that can fail.
   //
   // This used to sit after the token fetch, inside its try, so a thrown fetch
-  // meant the two buttons were never registered and every notification landed
+  // meant the buttons were never registered and every notification landed
   // bare — the one part of this the App Store description promises by name.
   // It is only telling the OS what the buttons are, it needs no permission and
   // no network, and doing it on a simulator too is what makes the buttons
@@ -118,8 +112,8 @@ type ActionPayload = {
 };
 
 /**
- * Handle a quick action. Both of these are meant to work without opening the
- * app, so they write straight to the database rather than navigating.
+ * Handle a quick action. It is meant to work without opening the
+ * app, so it writes straight to the database rather than navigating.
  */
 export async function handleNotificationAction(
   actionIdentifier: string,
@@ -132,12 +126,5 @@ export async function handleNotificationAction(
       { habit_id: data.habitId, user_id: userId, local_date: localDate },
       { onConflict: 'habit_id,user_id,local_date', ignoreDuplicates: true },
     );
-    return;
-  }
-
-  if (actionIdentifier === ACTION_HEADING_OUT && data.crewId) {
-    await supabase
-      .from('status_events')
-      .insert({ crew_id: data.crewId, user_id: userId, kind: 'heading_out' });
   }
 }
