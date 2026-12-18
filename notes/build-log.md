@@ -53,3 +53,5 @@ One line per commit, written by a git hook. Raw material for posts.
 - 2026-12-09 · `0407727` — Subscription-only for new accounts
 - 2026-12-17 · `79d46e3` — Frost: the washi Frost look becomes the app (1.3.0)
 - 2026-12-18 · `27e8f8b` — Remove the "Heading out now" notification button
+- 2026-12-18 · `8e63e47` — Plans fold-down cards, Rhythm dashboard, My Day timeline, tap fixes
+- 2026-12-18 · `c6de2ca` — Rhythm: How you did + Your day widgets, project pace, Still to do list

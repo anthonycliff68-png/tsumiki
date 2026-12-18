@@ -190,7 +190,7 @@ export function toFrost(rows: FrostRows, anchorList: Anchor[], tz = 'UTC'): FDat
     const log = rows.goalLogs.filter((l) => l.goal_id === g.id).map((l) => ({ day: dayNum(l.local_date), n: Number(l.amount) }))
       .sort((a, b) => b.day - a.day).map((l) => ({ ...l, d: shortDate(l.day) }));
     return {
-      id: g.id, name: g.name, kind: KIND[g.kind as keyof typeof KIND] ?? 'Finish', color: g.color, planNext: g.plan_next, log,
+      id: g.id, name: g.name, kind: KIND[g.kind as keyof typeof KIND] ?? 'Finish', color: g.color, planNext: g.plan_next, log, made: dayNum(g.created_at.slice(0, 10)), // Dec 18: project pace starts here
       steps: byGoal.get(g.id) ?? [],
       ...(g.by_date ? { by: date(g.by_date) } : {}), ...(g.until_date ? { until: date(g.until_date) } : {}),
       ...(g.often != null ? { often: g.often } : {}), ...(g.start_num != null ? { start: Number(g.start_num) } : {}),
