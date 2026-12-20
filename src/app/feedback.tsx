@@ -3,7 +3,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   Text,
   View,
 } from 'react-native';
@@ -13,6 +12,7 @@ import { Field } from '@/components/Field';
 import { Body, Display, Screen } from '@/components/Screen';
 import { ToggleRow } from '@/components/ToggleRow';
 import { copy } from '@/copy';
+import { TypeScroll } from '@/frost/ui';
 import { useSendFeedback } from '@/lib/api';
 import { useStyles } from '@/lib/appearance';
 import { useAuth } from '@/lib/auth';
@@ -69,9 +69,9 @@ export default function FeedbackScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <Screen color={habitColors[2]} underDock={false}>
-        <ScrollView
+        <TypeScroll
+          kav
           contentContainerStyle={styles.body}
-          keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.topRow}>
@@ -129,7 +129,7 @@ export default function FeedbackScreen() {
             busy={send.isPending}
             onPress={() => void submit()}
           />
-        </ScrollView>
+        </TypeScroll>
       </Screen>
     </KeyboardAvoidingView>
   );

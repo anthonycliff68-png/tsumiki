@@ -4,7 +4,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   Text,
   View,
 } from 'react-native';
@@ -14,6 +13,7 @@ import { PrimaryButton } from '@/components/Button';
 import { Field } from '@/components/Field';
 import { Body, Display, Screen } from '@/components/Screen';
 import { copy } from '@/copy';
+import { TypeScroll } from '@/frost/ui';
 import { useStyles } from '@/lib/appearance';
 import { goBack } from '@/lib/back';
 import { messageFrom } from '@/lib/errors';
@@ -100,9 +100,9 @@ export default function ResetPasswordScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <Screen color={habitColors[0]} underDock={false}>
-        <ScrollView
+        <TypeScroll
+          kav
           contentContainerStyle={styles.body}
-          keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
           <BrandMark />
@@ -199,7 +199,7 @@ export default function ResetPasswordScreen() {
             busy={busy}
             onPress={() => void (codeSent ? save() : sendCode())}
           />
-        </ScrollView>
+        </TypeScroll>
       </Screen>
     </KeyboardAvoidingView>
   );

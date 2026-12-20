@@ -102,12 +102,13 @@ export async function addGoalLog(userId: string, goalId: string, n: number, amou
 }
 
 /** The onboarding plan, once Start trial goes through. Goals and habits first, so the rows that point at them can land. */
-// ponytail: five writes, not one transaction. The ids are fixed by the caller and rows that landed are skipped, so Try again finishes the plan instead of adding it twice.
+// ponytail: six writes, not one transaction. The ids are fixed by the caller and rows that landed are skipped, so Try again finishes the plan instead of adding it twice.
 export async function savePlan(w: PlanWrites): Promise<void> {
   const put = { onConflict: 'id', ignoreDuplicates: true };
   if (w.goals.length) ok(await supabase.from('goals').upsert(w.goals, put));
   if (w.habits.length) ok(await supabase.from('habits').upsert(w.habits, put));
   if (w.schedules.length) ok(await supabase.from('habit_schedules').upsert(w.schedules, put));
   if (w.todos.length) ok(await supabase.from('todos').upsert(w.todos, put));
+  if (w.steps.length) ok(await supabase.from('todo_steps').upsert(w.steps, put));
   if (w.notes.length) ok(await supabase.from('notes').upsert(w.notes, put));
 }

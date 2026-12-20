@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { dayNum } from './frostDays.ts';
-import { planToWrites } from './onboardSave.ts';
+import { planToWrites, reviveDraft, spreadParts } from './onboardSave.ts';
 
 const today = dayNum('2026-12-17'); // a Thursday
 const D = (...on: number[]) => [0, 1, 2, 3, 4, 5, 6].map((i) => (on.includes(i) ? 1 : 0));
@@ -42,9 +42,53 @@ describe('planToWrites', () => {
     assert.equal(w.todos[0].goal_id, null);
   });
 
+  it('a monthly habit with no set time keeps its day of the month', () => {
+    const w = planToWrites({ goals: [], loose: [step('Save $300', 'habit', { every: 'month', dom: 15, when: 'Anytime' })], notes: [] }, 'me', today, ids);
+    assert.deepEqual([w.schedules[0].day_of_month, w.schedules[0].mode, w.schedules[0].days_of_week], [15, 'any', [0, 1, 2, 3, 4, 5, 6]]);
+  });
+
   it('dump notes become notes', () => {
     const w = planToWrites({ goals: [], loose: [], notes: [{ title: 'Gift ideas for Sam', parts: [{ h: '', b: 'gift ideas for Sam' }] }] }, 'me', today, ids);
     assert.equal(w.notes[0].title, 'Gift ideas for Sam');
     assert.equal(w.notes[0].body, 'gift ideas for Sam');
+  });
+
+  it('smaller parts land on their to-do, in order and not done', () => {
+    const subs = [{ id: 'a', name: 'Compare prices', done: true }, { id: 'b', name: 'Pay', done: false }];
+    const w = planToWrites({ goals: [{ name: 'Plan a trip', kind: 'Finish', color: 1, steps: [step('Book flights', 'todo', { date: today, subs }), step('Pack', 'todo', { date: today })] }], loose: [], notes: [] }, 'me', today, ids);
+    assert.deepEqual(w.steps.map((x) => [x.todo_id, x.title, x.position, x.done_on, x.user_id]), [[w.todos[0].id, 'Compare prices', 0, null, 'me'], [w.todos[0].id, 'Pay', 1, null, 'me']]);
+    assert.equal(new Set(w.steps.map((x) => x.id)).size, 2);
+  });
+});
+
+describe('spreadParts', () => {
+  it('a part with its own day becomes a to-do that says what it belongs to; the rest stay', () => {
+    const s = step('Book flights', 'todo', { date: today + 3, subs: [{ id: 'a', name: 'Compare prices', done: false, date: today, at: '9:00 am' }, { id: 'b', name: 'Pay', done: false }] });
+    const [whole, part, ...rest] = spreadParts(s);
+    assert.equal(rest.length, 0);
+    assert.deepEqual(whole.subs!.map((p) => p.name), ['Pay']);
+    assert.deepEqual([part.name, part.date, part.at, part.note, part.subs], ['Compare prices', today, '9:00 am', 'Part of Book flights', undefined]);
+    const w = planToWrites({ goals: [], loose: spreadParts(s), notes: [] }, 'me', today, ids);
+    assert.deepEqual([w.todos.length, w.steps.length, w.todos[1].note], [2, 1, 'Part of Book flights']);
+  });
+  it('a part can have a day and no set time while its to-do has one', () => {
+    const [, part] = spreadParts(step('Book flights', 'todo', { date: today, subs: [{ id: 'a', name: 'Pay', done: false, date: today + 1, at: '6:00 pm', when: 'Anytime' }] }));
+    assert.equal(part.when, 'Anytime');
+  });
+  it('a to-do without any stays as it is', () => {
+    const s = step('Pack', 'todo', { date: today });
+    assert.deepEqual(spreadParts(s), [s]);
+  });
+});
+
+describe('reviveDraft', () => {
+  it('brings back the date and moves days that went by to today', () => {
+    const goal = { name: 'Plan a trip', kind: 'Finish', color: 1, by: new Date(2027, 1, 7), steps: [step('Old', 'todo', { date: today - 2 }), step('Later', 'todo', { date: today + 2 }), step('Habit', 'habit')] };
+    const d = reviveDraft(JSON.stringify({ page: 'when', mode: 'project', goal, placed: ['Old'], dump: '', sorted: null }), today)!;
+    assert.equal(d.goal!.by!.getFullYear(), 2027);
+    assert.deepEqual(d.goal!.steps.map((s) => s.date), [today, today + 2, undefined]);
+  });
+  it('nothing or nonsense starts over', () => {
+    for (const raw of [null, '', '{', '3', '{"page":"when","goal":{}}']) assert.equal(reviveDraft(raw, today), null);
   });
 });

@@ -5,7 +5,6 @@ import { AccessibilityInfo, Alert, Animated, Dimensions, Easing, Image, Keyboard
 import { BlurView } from 'expo-blur';
 import { GlassView } from 'expo-glass-effect';
 import { LIQUID_GLASS } from '@/components/GlassSurface';
-import { Stack, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, G, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import DateTimePicker from '@react-native-community/datetimepicker';
@@ -45,6 +44,11 @@ function useStill() { // Reduce Motion on: nothing moves
   }, []);
   return r;
 }
+// The same switch for things that only need it at the moment they fire.
+let STILL = false;
+const readStill = () => AccessibilityInfo.isReduceMotionEnabled().then((r) => { STILL = r; }).catch(() => {});
+readStill();
+AccessibilityInfo.addEventListener('reduceMotionChanged', (r) => { STILL = r; });
 // 0 -> 1 -> 0 (yoyo) or 0 -> 1 again and again, on the native driver.
 // ponytail: loops keep running while their tab is hidden (tabs stay mounted); cheap native transforms, pause on blur if it ever shows up in a profile
 function useLoop(ms, still, yoyo = true) {
@@ -273,11 +277,15 @@ function Drop({ style, children }) {
   useEffect(() => { Animated.spring(v, { toValue: 1, stiffness: 220, damping: 20, mass: 1, useNativeDriver: false }).start(); }, []);
   return <Animated.View style={[style, { transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [-10, 0] }) }, { scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }]}>{children}</Animated.View>;
 }
+// It clips what slides under it, so a checked box asks it to let the burst out for a moment.
+const BurstCtx = createContext(null);
 function SwipeRow({ onDelete, label = 'Confirm\ndelete', style, children }) {
   const ref = useRef(null);
   const [sure, setSure] = useState(false);
+  const [out, setOut] = useState(false);
   return (
-    <Swipeable ref={ref} friction={1.4} rightThreshold={36} overshootRight={false} containerStyle={style} onSwipeableClose={() => setSure(false)}
+    <BurstCtx.Provider value={setOut}>
+    <Swipeable ref={ref} friction={1.4} rightThreshold={36} overshootRight={false} containerStyle={[style, out && { overflow: 'visible', zIndex: 5 }]} onSwipeableClose={() => setSure(false)}
       renderRightActions={() => (
         <Pressable onPress={() => { if (!sure) return setSure(true); springNext(); onDelete(); }} style={[st.trash, sure && { backgroundColor: MISS }]}>
           {sure ? <T s={12} f="b" c={C.on} style={{ textAlign: 'center' }}>{label}</T>
@@ -286,6 +294,7 @@ function SwipeRow({ onDelete, label = 'Confirm\ndelete', style, children }) {
       )}>
       {children}
     </Swipeable>
+    </BurstCtx.Provider>
   );
 }
 
@@ -340,17 +349,17 @@ function NoteSheet({ note, onClose, onSave, onDelete }) {
         <T s={15} f="b">{note ? 'Note' : 'New note'}</T>
         <Pressable onPress={() => onSave({ ...note, title: title.trim() || 'Untitled', parts: parts.filter((x) => x.h.trim() || x.b.trim()) })} hitSlop={10}><T s={15} f="b" c={C.accent}>Save</T></Pressable>
       </View>
-      <ScrollView contentContainerStyle={{ padding: 24, paddingBottom: 320 }} keyboardShouldPersistTaps="handled">
+      <TypeScroll contentContainerStyle={{ padding: 24, paddingBottom: 80 }}>
         <TextInput value={title} onChangeText={setTitle} placeholder="Title" autoFocus={!note} placeholderTextColor={C.muted} style={{ fontWeight: '700', fontSize: 28, color: C.ink, padding: 0 }} />
         {parts.map((x, i) => (
           <View key={i} style={{ marginTop: 22, gap: 6 }}>
             <TextInput value={x.h} onChangeText={(v) => upd(i, { h: v })} autoFocus={i > 0 && !x.h && !x.b} placeholder="Heading" placeholderTextColor={C.muted} style={{ fontWeight: '700', fontSize: 18, color: C.ink, padding: 0 }} />
-            <TextInput value={x.b} onChangeText={(v) => upd(i, { b: v })} placeholder="Write under it" multiline placeholderTextColor={C.muted} style={{ fontWeight: '500', fontSize: 16, lineHeight: 24, color: C.ink, padding: 0, minHeight: 48 }} />
+            <TextInput value={x.b} onChangeText={(v) => upd(i, { b: v })} placeholder="Write under it" multiline scrollEnabled={false} placeholderTextColor={C.muted} style={{ fontWeight: '500', fontSize: 16, lineHeight: 24, color: C.ink, padding: 0, minHeight: 48 }} />
           </View>
         ))}
         <Pressable onPress={() => setParts((ps) => [...ps, { h: '', b: '' }])} style={[st.miniBtn, { alignSelf: 'flex-start', marginTop: 18 }]}><T s={13} f="b" c={C.accent}>+ Heading</T></Pressable>
         {!!note && <Pressable onPress={onDelete} style={{ marginTop: 40, alignItems: 'center' }}><T s={14} f="m" c={MISS}>Delete note</T></Pressable>}
-      </ScrollView>
+      </TypeScroll>
     </View>
   );
 }
@@ -616,18 +625,53 @@ function Stepper({ view, n, setN }) {
 }
 
 /* ---------- Day ---------- */
-// Check box: pops and shows a tick when it gets checked.
-function Box({ done, tone, round = false, size = 16 }) {
-  const sc = useRef(new Animated.Value(1)).current;
-  const first = useRef(true);
+// Little blocks flying out and falling. Change its key to fire it again.
+function Bits({ n = 14, size = 80, colors = ['#FF7A1A', '#F5B021', '#12B76A', '#2F7BF6', '#A884FF'] }) {
+  const v = useRef(new Animated.Value(0)).current;
+  const bits = useRef(Array.from({ length: n }, (_, j) => ({ a: (j / n) * Math.PI * 2 + Math.random() * 0.5, r: size * (0.6 + Math.random() * 0.5), turn: `${Math.round(Math.random() * 500 - 250)}deg`, w: 8 + Math.random() * 6 }))).current;
+  useEffect(() => { Animated.timing(v, { toValue: 1, duration: 900, easing: Easing.out(Easing.quad), useNativeDriver: true }).start(); }, []);
+  if (STILL) return null;
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', left: '50%', top: '50%', width: 0, height: 0, zIndex: 9 }}>
+      {bits.map((b, j) => {
+        const x = Math.cos(b.a) * b.r, y = Math.sin(b.a) * b.r;
+        return <Animated.View key={j} style={{ position: 'absolute', left: -b.w / 2, top: -4, width: b.w, height: 8, borderRadius: 2.5, backgroundColor: colors[j % colors.length], opacity: obK(v, [[0, 1], [0.65, 1], [1, 0]]),
+          transform: [{ translateX: obK(v, [[0, 0], [1, x]]) }, { translateY: obK(v, [[0, 0], [0.55, y], [1, y + 46]]) }, { rotate: v.interpolate({ inputRange: [0, 1], outputRange: ['0deg', b.turn] }) }] }} />;
+      })}
+    </View>
+  );
+}
+// Something that swells and settles whenever `on` turns true.
+function Bump({ on, style = null, children }) {
+  const v = useRef(new Animated.Value(1)).current, first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
-    if (done) { sc.setValue(0.35); Animated.spring(sc, { toValue: 1, ...POP }).start(); }
+    if (on && !STILL) { v.setValue(1.045); Animated.spring(v, { toValue: 1, damping: 7, stiffness: 180, useNativeDriver: true }).start(); }
+  }, [on]);
+  return <Animated.View style={[style, { transform: [{ scale: v }] }]}>{children}</Animated.View>;
+}
+// Check box: pops, shows a tick and throws a few blocks when it gets checked. quiet: no blocks.
+function Box({ done, tone, round = false, size = 16, quiet = false }) {
+  const sc = useRef(new Animated.Value(1)).current;
+  const first = useRef(true);
+  const out = useContext(BurstCtx);
+  const [fire, setFire] = useState(0);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    if (!done) return setFire(0);
+    sc.setValue(0.35); Animated.spring(sc, { toValue: 1, ...POP }).start();
+    if (quiet || STILL) return;
+    out?.(true); setFire(Date.now());
+    const t = setTimeout(() => { out?.(false); setFire(0); }, 950);
+    return () => { clearTimeout(t); out?.(false); };
   }, [done]);
   return (
+    <View>
     <Animated.View style={[st.dot, { width: size, height: size, borderRadius: round ? size / 2 : 4, borderColor: tone, alignItems: 'center', justifyContent: 'center', transform: [{ scale: sc }] }, done && { backgroundColor: tone }]}>
       {done && <T s={Math.round(size * 0.62)} f="b" c={C.on} style={{ lineHeight: size }}>✓</T>}
     </Animated.View>
+    {fire > 0 && <Bits key={fire} n={size < 16 ? 5 : 14} size={size < 16 ? 34 : 70} colors={[tone, '#FFB52E', '#12B76A']} />}
+    </View>
   );
 }
 
@@ -653,18 +697,21 @@ function Sweep({ on, color, children }) {
   );
 }
 
-// "5 of 9 done": a bar on the page that springs forward with each check.
+// "5 of 9 done": a bar on the page that springs forward with each check. The last one sets off a bigger burst.
 function DayBar({ done, total }) {
+  const was = useRef(done), [fire, setFire] = useState(0);
+  useEffect(() => { if (done > was.current && done === total) setFire(Date.now()); was.current = done; }, [done, total]);
   const f = useRef(new Animated.Value(total ? done / total : 0)).current;
   useEffect(() => { Animated.spring(f, { toValue: total ? done / total : 0, stiffness: 200, damping: 14, useNativeDriver: true }).start(); }, [done, total]);
   if (!total) return null;
   return (
-    <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+    <Bump on={done === total} style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10, zIndex: 2 }}>
       <View style={{ flex: 1, height: 8, borderRadius: 4, backgroundColor: LOOK.frost ? 'rgba(255,255,255,0.35)' : C.empty, overflow: 'hidden' }}>
         <Animated.View style={{ height: 8, borderRadius: 4, backgroundColor: LOOK.frost ? '#FFFFFF' : C.accent, transformOrigin: 'left', transform: [{ scaleX: f }] }} />
       </View>
       <Tick v={done * 1000 + total}><T s={12} f="b" c={C.photo} style={LOOK.frost && ON_PHOTO}>{done} of {total} done</T></Tick>
-    </View>
+      {fire > 0 && <Bits key={fire} n={40} size={190} />}
+    </Bump>
   );
 }
 
@@ -993,17 +1040,20 @@ function Day({ n, goals, loose, checks, toggle, onItem, onSubs, onFocus, onDrop,
           {pace.map(({ s, g }) => {
             const k = `pace|${s.id}`;
             const done = isDone(checks, k);
+            const tone = toneOf(g, s)[1];
             return (
               <SwipeRow key={s.id} onDelete={() => onDrop(s, g, null)}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 42, backgroundColor: C.white }}>
-                <Pressable onPress={() => toggle(k)} hitSlop={10}>
-                  <View style={[st.dot, { borderRadius: 3, borderColor: toneOf(g, s)[1] }, done && { backgroundColor: toneOf(g, s)[1] }]} />
+              <Sweep on={done} color={tone}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 42 }}>
+                <Pressable onPress={() => toggle(k, { s, g })} hitSlop={10}>
+                  <Box done={done} tone={tone} round={s.type === 'habit'} />
                 </Pressable>
                 <Pressable onPress={() => onItem({ s, g, n: null })} style={{ flex: 1 }}>
-                  <T s={14} c={done ? C.muted : C.ink} numberOfLines={1}>{s.name}</T>
-                  {!!g && <T s={11} c={toneOf(g, s)[1]} numberOfLines={1}>↳ {g.name}</T>}
+                  <Strike on={done} color={tone}><T s={14} c={done ? C.muted : C.ink} numberOfLines={1}>{s.name}</T></Strike>
+                  {!!g && <T s={11} c={tone} numberOfLines={1}>↳ {g.name}</T>}
                 </Pressable>
               </View>
+              </Sweep>
               </SwipeRow>
             );
           })}
@@ -1362,7 +1412,7 @@ function GoalsTab({ goals, loose, checks, toggle, onNew, onEdit, onLog, onDelete
     );
   };
   return (
-    <ScrollView contentContainerStyle={{ paddingBottom: DOCK_SPACE }}>
+    <TypeScroll contentContainerStyle={{ paddingBottom: DOCK_SPACE }}>
       <Header kicker="Everything you add lives here" title="Plans" right={
         <Pressable onPress={() => (hab ? onItem(newLoose('habit')) : tds ? onItem(newLoose('todo')) : onNew(proj))} style={[st.pillBtn, { marginBottom: 4 }]}><T s={13} f="b" c={C.on}>{hab ? '+ New habit' : tds ? '+ New to-do' : proj ? '+ New project' : '+ New goal'}</T></Pressable>} />
       <Seg tone={creamTone('goals')} opts={[['goals', 'Goals'], ['projects', 'Projects'], ['habits', 'Habits'], ['todos', 'To-dos']]} val={side} set={setSide} />
@@ -1394,7 +1444,7 @@ function GoalsTab({ goals, loose, checks, toggle, onNew, onEdit, onLog, onDelete
         {shown.length > 0 && <Over s={12} style={{ textAlign: 'center' }}>Tap a {proj ? 'project' : 'goal'} to open or close it.{'\n'}{proj ? 'The ring is to-dos done.' : 'The ring is habits kept this month plus to-dos done.'}{'\n'}Tap a box to check it{proj ? '' : ' or fix a missed day'}. Edit with the Edit button.</Over>}
       </Stagger>
       )}
-    </ScrollView>
+    </TypeScroll>
   );
 }
 
@@ -1444,10 +1494,44 @@ function useKeyboardUp() {
 }
 // Pickers scroll themselves into view inside the sheet that hosts them.
 const ScrollCtx = createContext(null);
-function useHostScroll() {
-  const sv = useRef(null), y = useRef(0);
+// Any scroller you type in. The field you're typing in stays above the keyboard: when you tap it, when the keyboard
+// opens, and when the list grows under it. kav: the screen already shrinks for the keyboard, so no extra room is added.
+export function TypeScroll({ sv: outer, kav = false, onScroll, onLayout, onContentSizeChange, ...rest }: any) {
+  const own = useRef(null), sv = outer || own, y = useRef(0);
   const [ctx] = useState(() => ({ sv, y }));
-  return { ctx, props: { ref: sv, scrollEventThrottle: 16, onScroll: (e) => { y.current = e.nativeEvent.contentOffset.y; } } };
+  const m = useRef({ typing: false, kb: 0, h: 0, ch: 0 }).current;
+  const [pad, setPad] = useState(0);
+  const see = useRef(null);
+  see.current = () => {
+    const f = TextInput.State.currentlyFocusedInput(), box = sv.current?.getNativeScrollRef?.();
+    if (!m.typing || !m.kb || !f || !box) return;
+    if (!kav && pad !== m.kb) return setPad(m.kb); // the effect below comes back here once there is room
+    // Measured against the scroller, not the screen, so a sheet still sliding up doesn't throw it off.
+    f.measureInWindow((_x, top, _w, h) => box.measureInWindow((_bx, by, _bw, bh) => {
+      const room = bh - (kav ? 0 : m.kb) - 24, over = top - by + h - room;
+      if (over > 0 && h < room) sv.current?.scrollTo({ y: y.current + over, animated: true }); // a taller note follows its cursor by itself
+    }));
+  };
+  useEffect(() => { if (pad) see.current(); }, [pad]);
+  useEffect(() => {
+    const up = (e) => { m.kb = e.endCoordinates.height; see.current(); };
+    const subs = [Keyboard.addListener('keyboardWillShow', up), Keyboard.addListener('keyboardDidShow', up),
+      Keyboard.addListener('keyboardWillHide', () => {
+        m.kb = 0; setPad(0);
+        const end = Math.max(0, m.ch - m.h);
+        if (!kav && m.typing && y.current > end) sv.current?.scrollTo({ y: end, animated: true });
+      })];
+    return () => subs.forEach((x) => x.remove());
+  }, []);
+  return (
+    <ScrollCtx.Provider value={ctx}>
+      <ScrollView ref={sv} scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentInset={{ top: 0, left: 0, right: 0, bottom: pad }} {...rest}
+        onFocus={() => { m.typing = true; see.current(); }} onBlur={() => { m.typing = false; }}
+        onScroll={(e) => { y.current = e.nativeEvent.contentOffset.y; onScroll?.(e); }}
+        onLayout={(e) => { m.h = e.nativeEvent.layout.height; onLayout?.(e); see.current(); }}
+        onContentSizeChange={(w, h) => { m.ch = h; onContentSizeChange?.(w, h); see.current(); }} />
+    </ScrollCtx.Provider>
+  );
 }
 function useIntoView() {
   const host = useContext(ScrollCtx), me = useRef(null);
@@ -1647,7 +1731,6 @@ function NewGoal({ init, focus = null, project = false, used = [], onCancel, onD
   const [color, setColor] = useState(init?.color ?? Math.max(0, PALETTE.findIndex((_, i) => !used.includes(i))));
   const [err, setErr] = useState('');
   const kbUp = useKeyboardUp();
-  const host = useHostScroll();
   const setName = (v) => {
     setNameRaw(v); setErr('');
     const g = guess(v);
@@ -1702,8 +1785,7 @@ function NewGoal({ init, focus = null, project = false, used = [], onCancel, onD
       </View>
       {/* the sheet starts insets.top + 10 below the screen top, and KeyboardAvoidingView measures from its parent */}
       <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={insets.top + 10} style={{ flex: 1 }}>
-      <ScrollCtx.Provider value={host.ctx}>
-      <ScrollView {...host.props} contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
+      <TypeScroll kav contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24 }} keyboardDismissMode="interactive">
         <T s={13} f="b" c={C.muted} style={{ marginTop: 8 }}>Today is {dt(NOW).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</T>
         <T s={26} f="b" style={{ marginTop: 4 }}>{heading}</T>
         {step === 1 && (
@@ -1800,8 +1882,7 @@ function NewGoal({ init, focus = null, project = false, used = [], onCancel, onD
             </View>
           </>
         )}
-      </ScrollView>
-      </ScrollCtx.Provider>
+      </TypeScroll>
       <View style={{ paddingHorizontal: 24, paddingTop: 8, paddingBottom: kbUp ? 10 : Math.max(insets.bottom, 16) }}>
         <Pressable onPress={kbUp ? Keyboard.dismiss : next} style={st.bigBtn}><T s={16} f="b" c={C.on}>{kbUp ? 'Done' : step === 3 ? (init ? 'Save changes' : 'Add to my week') : 'Next'}</T></Pressable>
       </View>
@@ -2265,7 +2346,7 @@ function MyDay({ view, setView, n, setN, go, ...data }) {
   const [lock, setLock] = useState(false); // a row is being dragged
   const sv = useRef(null), sc = useRef({ y: 0, h: 0, ch: 0 }).current; // for the drag's edge auto-scroll
   return (
-    <ScrollView ref={sv} scrollEnabled={!lock} contentContainerStyle={{ paddingBottom: DOCK_SPACE }} scrollEventThrottle={16} keyboardShouldPersistTaps="handled"
+    <TypeScroll sv={sv} scrollEnabled={!lock} contentContainerStyle={{ paddingBottom: DOCK_SPACE }}
       onScroll={(e) => { sc.y = e.nativeEvent.contentOffset.y; }} onLayout={(e) => { sc.h = e.nativeEvent.layout.height; }} onContentSizeChange={(w, h) => { sc.ch = h; }}>
       <Header kicker={dt(NOW).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })} title="My Day" />
       <Segment view={view} setView={setView} />
@@ -2275,7 +2356,7 @@ function MyDay({ view, setView, n, setN, go, ...data }) {
           {view === 'day' ? <Day key={n} n={n} {...data} onLock={setLock} scroller={{ sv, sc }} /> : view === 'week' ? <Week key={n} n={n} {...data} pick={pick} /> : <Month key={n} n={n} {...data} pick={pick} />}
         </View>
       </SlideCtx.Provider>
-    </ScrollView>
+    </TypeScroll>
   );
 }
 
@@ -2691,7 +2772,6 @@ function ItemSheet({ item, checks, toggle, onClose, onSave, onRemove, onGoal }) 
   const [draft, setDraft] = useState('');
   const [open, setOpen] = useState(!!isNew); // summary first: the schedule opens on tap
   const subs = s.subs || [], tone = toneOf(g, s)[1];
-  const host = useHostScroll();
   const addSub = (t = draft) => { const name = t.trim(); if (!name) return; springNext(); setS((v) => ({ ...v, subs: [...(v.subs || []), { id: `sub-${Date.now()}`, name, done: false }] })); setDraft(''); };
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: C.sheet }]}>
@@ -2700,8 +2780,7 @@ function ItemSheet({ item, checks, toggle, onClose, onSave, onRemove, onGoal }) 
         <T s={15} f="b">{isNew ? (s.type === 'habit' ? 'New habit' : 'New to-do') : 'Edit'}</T>
         <Pressable onPress={() => onSave(s, today)} hitSlop={10}><T s={15} f="b" c={C.accent}>Save</T></Pressable>
       </View>
-      <ScrollCtx.Provider value={host.ctx}>
-      <ScrollView {...host.props} scrollEnabled={!lock} contentContainerStyle={{ padding: 24, paddingTop: 28, paddingBottom: 80 }} keyboardShouldPersistTaps="handled">
+      <TypeScroll scrollEnabled={!lock} contentContainerStyle={{ padding: 24, paddingTop: 28, paddingBottom: 80 }}>
         {!isNew && <T s={28} f="b" numberOfLines={2}>{s.name || 'Untitled'}</T>}
         {g ? (
           <Pressable onPress={() => onGoal(g)} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: isNew ? 0 : 6 }}>
@@ -2711,7 +2790,7 @@ function ItemSheet({ item, checks, toggle, onClose, onSave, onRemove, onGoal }) 
           </Pressable>
         ) : <T s={13} c={C.muted} style={{ marginTop: isNew ? 0 : 6 }}>Not part of a goal</T>}
         <Lbl>Notes</Lbl>
-        <TextInput value={s.note || ''} onChangeText={(v) => setS((x) => ({ ...x, note: v }))} multiline placeholder="What is it? Anything to remember?" placeholderTextColor={C.muted}
+        <TextInput value={s.note || ''} onChangeText={(v) => setS((x) => ({ ...x, note: v }))} multiline scrollEnabled={false} placeholder="What is it? Anything to remember?" placeholderTextColor={C.muted}
           style={{ backgroundColor: C.white, borderRadius: 16, borderWidth: 1, borderColor: C.edge, padding: 14, paddingTop: 12, minHeight: 72, fontSize: 15, color: C.ink, textAlignVertical: 'top' }} />
         {!isNew && item.s.type === 'habit' && (
           <>
@@ -2767,8 +2846,7 @@ function ItemSheet({ item, checks, toggle, onClose, onSave, onRemove, onGoal }) 
           </>
         )}
         {!isNew && (!g || s.type === 'todo') && <Pressable onPress={onRemove} style={{ marginTop: 28, alignItems: 'center' }}><T s={14} f="m" c={MISS}>{item.s.type === 'todo' ? 'Delete to-do' : 'Remove'}</T></Pressable>}
-      </ScrollView>
-      </ScrollCtx.Provider>
+      </TypeScroll>
     </View>
   );
 }
@@ -2779,7 +2857,6 @@ const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const OB_SW = Dimensions.get('window').width - 40;
 const OB_BLUE = '#2F7BF6', OB_INK = '#15171D', OB_MUTED = '#5F6472';
-const OB_LIFT = 40; // buttons sit this far above the home bar
 // The native driver can't take `easing`, so an eased segment is baked into 10 linear steps (from spike-onboard-flow).
 const obK = (t, pts, easing) => {
   if (easing && typeof pts[0][1] === 'number') {
@@ -2792,8 +2869,6 @@ const obK = (t, pts, easing) => {
   }
   return t.interpolate({ inputRange: pts.map((p) => p[0]), outputRange: pts.map((p) => p[1]), extrapolate: 'clamp' });
 };
-const obFade = (t) => obK(t, [[0, 0], [0.04, 1], [0.92, 1], [0.99, 0]]);
-const OB_BACK = Easing.out(Easing.back(1.5));
 function useObLoop(ms, native = true) {
   const t = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -2885,42 +2960,6 @@ function ObPulse({ color, radius = 20 }) {
   const t = useObLoop(1400);
   return <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, borderWidth: 2, borderColor: color, opacity: obK(t, [[0, 0.8], [1, 0]]), transform: [{ scale: obK(t, [[0, 1], [1, 1.18]]) }] }]} />;
 }
-function ObDot({ on }) {
-  const v = useRef(new Animated.Value(on ? 1 : 0)).current;
-  useEffect(() => { Animated.spring(v, { toValue: on ? 1 : 0, useNativeDriver: false, speed: 16, bounciness: 8 }).start(); }, [on]);
-  return <Animated.View style={{ height: 6, borderRadius: 3, marginHorizontal: 3, width: v.interpolate({ inputRange: [0, 1], outputRange: [6, 22] }), backgroundColor: v.interpolate({ inputRange: [0, 1], outputRange: ['rgba(255,255,255,0.4)', '#FFFFFF'] }) }} />;
-}
-function ObSegs({ n, at }) {
-  const v = useRef(new Animated.Value(0)).current;
-  useEffect(() => { v.setValue(0); Animated.timing(v, { toValue: 1, duration: 650, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(); }, [at]);
-  return (
-    <View style={{ flex: 1, flexDirection: 'row', gap: 5, paddingHorizontal: 10 }}>
-      {Array.from({ length: n }).map((_, j) => (
-        <View key={j} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.35)', overflow: 'hidden' }}>
-          {j < at && <View style={ob.segFill} />}
-          {j === at && <Animated.View style={[ob.segFill, { transformOrigin: 'left', transform: [{ scaleX: v }] }]} />}
-        </View>
-      ))}
-    </View>
-  );
-}
-function ObEnter({ dir, children }) {
-  const v = useRef(new Animated.Value(0)).current;
-  useEffect(() => { Animated.spring(v, { toValue: 1, useNativeDriver: true, damping: 20, stiffness: 170 }).start(); }, []);
-  return <Animated.View style={{ flex: 1, opacity: obK(v, [[0, 0], [1, 1]]), transform: [{ translateX: v.interpolate({ inputRange: [0, 1], outputRange: [dir * 40, 0] }) }] }}>{children}</Animated.View>;
-}
-const ObTag = ({ label, color }) => <View style={[ob.tag, { backgroundColor: rgba(color, 0.14) }]}><Text style={[ob.tagText, { color }]}>{label}</Text></View>;
-
-// ---------- the explainer demos: the old loops, now with washi rows, goal colours and white cards ----------
-const OB_CHIPS = [
-  { t: 'Workout · 7:20', c: 3, st: { left: 0, top: 14 }, r: '-8deg' },
-  { t: 'Read 20 min', c: 2, st: { right: 0, top: 50 }, r: '7deg' },
-  { t: 'Call mom', c: 7, st: { left: 6, top: 286 }, r: '5deg' },
-  { t: 'Save $1,000', c: 6, st: { right: 2, top: 300 }, r: '-6deg' },
-];
-const ObChip = ({ t, c, style }) => (
-  <View style={[ob.chip, style]}><View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: FROST_INK[c] }} /><Text style={ob.chipText}>{t}</Text></View>
-);
 function ObIntroDemo({ small = false }) {
   const blocks = [{ w: 196, c: FROST_INK[0] }, { w: 170, c: FROST_INK[1] }, { w: 138, c: '#FFFFFF' }]; // drop order: bottom first
   const vs = useRef(blocks.map(() => new Animated.Value(0))).current;
@@ -2928,11 +2967,6 @@ function ObIntroDemo({ small = false }) {
   useEffect(() => { Animated.stagger(220, vs.map((v) => Animated.spring(v, { toValue: 1, useNativeDriver: true, damping: 11, stiffness: 140 }))).start(); }, []);
   return (
     <View style={[ob.stage, small && { height: 210 }]}>
-      {!small && OB_CHIPS.map((ch, j) => (
-        <ObPop key={j} delay={900 + j * 130} style={[{ position: 'absolute' }, ch.st]}>
-          <Animated.View style={{ transform: [{ rotate: ch.r }, { translateY: obK(fl, [[0, 0], [0.5, j % 2 ? 6 : -6], [1, 0]]) }] }}><ObChip t={ch.t} c={ch.c} /></Animated.View>
-        </ObPop>
-      ))}
       <Animated.View style={{ position: 'absolute', left: 0, right: 0, top: small ? 30 : 104, alignItems: 'center', transform: [{ translateY: obK(fl, [[0, 0], [0.5, -6], [1, 0]]) }] }}>
         {[2, 1, 0].map((j) => (
           <Animated.View key={j} style={{ width: blocks[j].w, height: 48, borderRadius: 14, marginTop: 7, backgroundColor: blocks[j].c, shadowColor: '#0B1020', shadowOpacity: 0.22, shadowRadius: 12, shadowOffset: { width: 0, height: 6 },
@@ -2942,251 +2976,6 @@ function ObIntroDemo({ small = false }) {
     </View>
   );
 }
-// My Day: rows fly in from all sides and land in place, then two get checked (box pops, colour wash, strike).
-const OB_ROWS = [
-  { t: '7:00', n: 'Morning journal', g: 'Feel rested', c: 2, dx: 150, dy: -160, rot: 12 },
-  { t: '7:20', n: 'Workout', g: 'Get stronger', c: 3, dx: -170, dy: -60, rot: -10 },
-  { t: '12:00', n: 'Call mom', g: null, c: 7, todo: true, dx: 160, dy: 30, rot: 8 },
-  { t: '6:00', n: 'Walk 30 min', g: 'Lose 10 lb', c: 4, dx: -150, dy: 120, rot: -8 },
-  { t: '9:30', n: 'Read 20 min', g: 'Feel rested', c: 2, dx: 120, dy: 180, rot: 10 },
-];
-function ObMyDayDemo() {
-  const t = useObLoop(7000);
-  return (
-    <Animated.View style={[ob.stage, { opacity: obFade(t) }]}>
-      <View style={[ob.frost, { position: 'absolute', left: 30, right: 30, top: 10, height: 300, transform: [{ rotate: '-4deg' }], opacity: 0.6 }]} />
-      <View style={[ob.card, { position: 'absolute', left: 14, right: 14, top: 24, padding: 16 }]}>
-        <View style={ob.cardHead}>
-          <Text style={ob.k}>TODAY · TUE 8</Text>
-          <View>
-            <Animated.Text style={[ob.status, { color: OB_MUTED, opacity: obK(t, [[0.7, 1], [0.74, 0]]) }]}>Planning…</Animated.Text>
-            <Animated.Text style={[ob.status, ob.statusAbs, { color: FROST_INK[3], opacity: obK(t, [[0.72, 0], [0.76, 1]]) }]}>2 of 5 done</Animated.Text>
-          </View>
-        </View>
-        {OB_ROWS.map((r, j) => {
-          const a = 0.06 + j * 0.09, b = a + 0.14, ck = 0.62 + j * 0.06, tone = FROST_INK[r.c];
-          return (
-            <View key={j} style={{ flexDirection: 'row', alignItems: 'center', height: 50 }}>
-              <Animated.Text style={[ob.time, { opacity: obK(t, [[a, 0.3], [b, 1]]) }]}>{r.t}</Animated.Text>
-              <Animated.View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', opacity: obK(t, [[a - 0.02, 0], [a, 1]]),
-                transform: [{ translateX: obK(t, [[a, r.dx], [b, 0]], OB_BACK) }, { translateY: obK(t, [[a, r.dy], [b, 0]], OB_BACK) }, { rotate: obK(t, [[a, `${r.rot}deg`], [b, '0deg']]) }, { scale: obK(t, [[a, 1.12], [b, 1], [b + 0.03, 1.05], [b + 0.06, 1]]) }] }}>
-                {j < 2 && <Animated.View style={{ position: 'absolute', left: -6, right: 0, top: 4, bottom: 4, borderRadius: 10, backgroundColor: rgba(tone, 0.16), transformOrigin: 'left', transform: [{ scaleX: obK(t, [[ck, 0], [ck + 0.08, 1]], Easing.out(Easing.cubic)) }], opacity: obK(t, [[ck + 0.08, 1], [ck + 0.16, 0]]) }} />}
-                <View style={{ width: 20, height: 20, borderRadius: r.todo ? 5 : 10, borderWidth: 2, borderColor: tone, marginRight: 12, alignItems: 'center', justifyContent: 'center' }}>
-                  {j < 2 && <Animated.View style={{ position: 'absolute', left: -2, top: -2, width: 20, height: 20, borderRadius: 10, backgroundColor: tone, alignItems: 'center', justifyContent: 'center', transform: [{ scale: obK(t, [[ck, 0], [ck + 0.04, 1.25], [ck + 0.07, 1]]) }] }}><Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>✓</Text></Animated.View>}
-                </View>
-                <View>
-                  <View>
-                    <Text style={ob.rowName}>{r.n}</Text>
-                    {j < 2 && <Animated.View style={{ position: 'absolute', left: 0, right: 0, top: 10, height: 1.5, backgroundColor: OB_INK, transformOrigin: 'left', transform: [{ scaleX: obK(t, [[ck + 0.03, 0], [ck + 0.08, 1]]) }] }} />}
-                  </View>
-                  <Text style={[ob.rowGoal, { color: r.g ? tone : OB_MUTED }]}>{r.g ? `↳ ${r.g}` : 'Not part of a goal'}</Text>
-                </View>
-              </Animated.View>
-            </View>
-          );
-        })}
-      </View>
-    </Animated.View>
-  );
-}
-// Plans: a goal card holds its habits and to-dos; ticking them fills the ring and the bar, the next one heads to My Day.
-function ObPlansDemo() {
-  const t = useObLoop(7000, false); // JS-driven so the count can follow it
-  const ticks = [0.18, 0.32, 0.46];
-  const [done, setDone] = useState(1);
-  useEffect(() => { const id = t.addListener(({ value }) => setDone(1 + ticks.filter((a) => value > a).length)); return () => t.removeListener(id); }, []);
-  const tone = FROST_INK[4];
-  const steps = [['Sign up for the race', 'To-do', -1], ['Run, easy 3 km', 'Habit · Tue, Thu, Sat', ticks[0]], ['Buy running shoes', 'To-do', ticks[1]], ['Long run', 'Habit · Sundays', ticks[2]], ['Pick race-day gear', 'To-do', 2]];
-  const fill = obK(t, [[0, 0.2], [ticks[0], 0.2], [ticks[0] + 0.05, 0.4], [ticks[1], 0.4], [ticks[1] + 0.05, 0.6], [ticks[2], 0.6], [ticks[2] + 0.05, 0.8]], Easing.out(Easing.cubic));
-  const R = 20, CIRC = 2 * Math.PI * R;
-  return (
-    <Animated.View style={[ob.stage, { opacity: obFade(t) }]}>
-      <View style={[ob.card, { position: 'absolute', left: 14, right: 14, top: 6, padding: 16 }]}>
-        <View style={ob.cardHead}>
-          <ObTag label="Project" color={tone} />
-          <Text style={[ob.status, { color: tone }]}>{done} of 5 done</Text>
-        </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 10 }}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 20, fontWeight: '800', color: OB_INK, letterSpacing: -0.3 }}>Run a half marathon</Text>
-            <Text style={[ob.rowGoal, { color: OB_MUTED, marginTop: 2 }]}>By Mar 28</Text>
-          </View>
-          <Svg width={50} height={50} style={{ transform: [{ rotate: '-90deg' }] }}>
-            <Circle cx={25} cy={25} r={R} stroke={rgba(tone, 0.16)} strokeWidth={7} fill="none" />
-            <AnimatedCircle cx={25} cy={25} r={R} stroke={tone} strokeWidth={7} strokeLinecap="round" fill="none" strokeDasharray={`${CIRC}`} strokeDashoffset={fill.interpolate({ inputRange: [0, 1], outputRange: [CIRC, 0] })} />
-          </Svg>
-        </View>
-        <View style={{ height: 8, borderRadius: 4, backgroundColor: rgba(tone, 0.14), marginTop: 12, overflow: 'hidden' }}>
-          <Animated.View style={{ height: 8, borderRadius: 4, backgroundColor: tone, transformOrigin: 'left', transform: [{ scaleX: fill }] }} />
-        </View>
-        <View style={{ marginTop: 10 }}>
-          {steps.map(([label, kind, at], j) => {
-            const on = at < 0 ? 1 : obK(t, [[at, 0], [at + 0.04, 1]], OB_BACK);
-            return (
-              <Animated.View key={j} style={{ flexDirection: 'row', alignItems: 'center', height: 38, gap: 12, opacity: at < 0 ? 0.5 : obK(t, [[at + 0.04, 1], [at + 0.08, 0.5]]) }}>
-                <View style={{ width: 20, height: 20, borderRadius: kind === 'To-do' ? 5 : 10, borderWidth: 2, borderColor: tone, alignItems: 'center', justifyContent: 'center' }}>
-                  <Animated.View style={{ position: 'absolute', left: -2, top: -2, width: 20, height: 20, borderRadius: kind === 'To-do' ? 5 : 10, backgroundColor: tone, alignItems: 'center', justifyContent: 'center', transform: [{ scale: on }] }}><Text style={{ fontSize: 11, color: '#fff', fontWeight: '800' }}>✓</Text></Animated.View>
-                </View>
-                <View><Text style={[ob.rowName, { fontSize: 14 }]}>{label}</Text><Text style={[ob.rowGoal, { color: OB_MUTED }]}>{kind}</Text></View>
-                {j === 4 && (
-                  <Animated.View style={{ marginLeft: 'auto', paddingHorizontal: 10, height: 24, borderRadius: 12, justifyContent: 'center', backgroundColor: rgba(OB_BLUE, 0.12), opacity: obK(t, [[0.6, 0], [0.63, 1]]), transform: [{ scale: obK(t, [[0.6, 0.4], [0.66, 1]], OB_BACK) }] }}>
-                    <Text style={{ fontSize: 11, fontWeight: '800', color: OB_BLUE }}>→ My Day</Text>
-                  </Animated.View>
-                )}
-              </Animated.View>
-            );
-          })}
-        </View>
-      </View>
-    </Animated.View>
-  );
-}
-// Rhythm: one card per goal. The amount counts up, the bar fills, weekly bars rise, "On track" pops.
-function ObRhythmDemo() {
-  const t = useObLoop(6500, false);
-  const [amt, setAmt] = useState(170);
-  useEffect(() => { const id = t.addListener(({ value }) => setAmt(Math.round(170 + 250 * Math.min(1, Math.max(0, (value - 0.12) / 0.3))))); return () => t.removeListener(id); }, []);
-  const gold = FROST_INK[6], green = FROST_INK[3];
-  const weeks = [0.35, 0.55, 0.45, 0.8];
-  return (
-    <Animated.View style={[ob.stage, { opacity: obFade(t) }]}>
-      <View style={[ob.frost, { position: 'absolute', left: 34, right: 34, top: 2, height: 300, transform: [{ rotate: '3deg' }], opacity: 0.6 }]} />
-      <View style={[ob.card, { position: 'absolute', left: 14, right: 14, top: 16, padding: 18 }]}>
-        <View style={ob.cardHead}>
-          <Text style={ob.k}>ARE YOU ON TRACK?</Text>
-          <Animated.View style={{ opacity: obK(t, [[0.5, 0], [0.53, 1]]), transform: [{ scale: obK(t, [[0.5, 0.4], [0.56, 1]], OB_BACK) }] }}><ObTag label="On track" color={green} /></Animated.View>
-        </View>
-        <Text style={{ fontSize: 16, fontWeight: '700', color: OB_INK, marginTop: 12 }}>Save $1,000 for Japan</Text>
-        <Text style={{ fontSize: 40, fontWeight: '800', color: OB_INK, letterSpacing: -1, marginTop: 2 }}>${amt}<Text style={{ fontSize: 16, fontWeight: '600', color: OB_MUTED }}>  of $1,000</Text></Text>
-        <View style={{ height: 12, borderRadius: 6, backgroundColor: rgba(gold, 0.16), marginTop: 10, overflow: 'hidden' }}>
-          <Animated.View style={{ height: 12, borderRadius: 6, backgroundColor: gold, transformOrigin: 'left', transform: [{ scaleX: obK(t, [[0.12, 0.17], [0.42, 0.42]], Easing.out(Easing.cubic)) }] }} />
-        </View>
-        <Text style={[ob.rowGoal, { color: OB_MUTED, marginTop: 8, fontSize: 13 }]}>${1000 - amt} to go · by Mar 1</Text>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10, height: 74, marginTop: 14 }}>
-          {weeks.map((w, j) => (
-            <View key={j} style={{ flex: 1, alignItems: 'center' }}>
-              <Animated.View style={{ width: '100%', height: 60 * w, borderRadius: 8, backgroundColor: j === 3 ? gold : rgba(gold, 0.35), transformOrigin: 'bottom', transform: [{ scaleY: obK(t, [[0.2 + j * 0.06, 0.05], [0.3 + j * 0.06, 1]], OB_BACK) }] }} />
-              <Text style={[ob.rowGoal, { color: OB_MUTED, marginTop: 4 }]}>{['Nov 16', 'Nov 23', 'Nov 30', 'Dec 7'][j]}</Text>
-            </View>
-          ))}
-        </View>
-        <Animated.Text style={[ob.rowName, { fontSize: 13, color: OB_INK, marginTop: 12, opacity: obK(t, [[0.6, 0], [0.64, 1]]) }]}>About $60 a week gets you there.</Animated.Text>
-      </View>
-    </Animated.View>
-  );
-}
-// Notes: words type into a bubble, it pops into an orb, the orb sorts them into a to-do, a habit and a note.
-const OB_PHRASE = 'pay rent, call the dentist, start running again, gift ideas for Sam';
-function ObNotesDemo() {
-  const t = useObLoop(8000, false);
-  const [typed, setTyped] = useState('');
-  useEffect(() => {
-    const id = t.addListener(({ value }) => {
-      const n = Math.round(Math.min(1, Math.max(0, (value - 0.06) / 0.28)) * OB_PHRASE.length);
-      setTyped(OB_PHRASE.slice(0, n) + (Math.floor(value * 24) % 2 ? '|' : ' '));
-    });
-    return () => t.removeListener(id);
-  }, []);
-  const SH = 340, cw = (OB_SW - 24) / 3, CY = 190, OX = OB_SW / 2, OY = 76;
-  const cards = [{ tag: 'TO-DO', c: 0, title: 'Pay rent', to: '→ My Day' }, { tag: 'HABIT', c: 3, title: 'Go for a run', to: '→ Plans' }, { tag: 'NOTE', c: 2, title: 'Gift ideas for Sam', to: '→ Notes' }];
-  const cx = (j) => j * (cw + 12) + cw / 2;
-  return (
-    <Animated.View style={[ob.stage, { opacity: obFade(t) }]}>
-      <Svg style={StyleSheet.absoluteFill} width={OB_SW} height={SH}>
-        {cards.map((cd, j) => (
-          <AnimatedPath key={j} d={`M ${OX} ${OY + 34} C ${OX} ${OY + 80}, ${cx(j)} ${CY - 50}, ${cx(j)} ${CY}`} stroke="rgba(255,255,255,0.9)" strokeWidth={2} fill="none"
-            strokeDasharray="220" strokeDashoffset={obK(t, [[0.55 + j * 0.03, 220], [0.66 + j * 0.03, 0]])} />
-        ))}
-      </Svg>
-      <Animated.View style={[ob.card, { position: 'absolute', left: 0, right: 0, top: 10, minHeight: 120, padding: 16, opacity: obK(t, [[0.43, 1], [0.47, 0]]), transform: [{ scale: obK(t, [[0.36, 1], [0.41, 1.06], [0.46, 0.2]]) }] }]}>
-        <Text style={ob.k}>BRAIN DUMP</Text>
-        <Text style={{ fontSize: 17, lineHeight: 24, fontWeight: '500', color: OB_INK, marginTop: 8 }}>{typed}</Text>
-      </Animated.View>
-      <Animated.View style={{ position: 'absolute', left: OX - 40, top: OY - 40, width: 80, height: 80, borderRadius: 40, borderWidth: 2, borderColor: '#FFFFFF', opacity: obK(t, [[0.44, 0], [0.45, 0.8], [0.56, 0]]), transform: [{ scale: obK(t, [[0.44, 0.2], [0.56, 2.6]]) }] }} />
-      <Animated.View style={{ position: 'absolute', left: OX - 36, top: OY - 36, width: 72, height: 72, transform: [{ scale: obK(t, [[0.45, 0], [0.52, 1.12], [0.56, 1], [0.62, 1.08], [0.68, 1], [0.74, 1.08], [0.8, 1]]) }] }}>
-        <Svg width={72} height={72}>
-          <Defs><RadialGradient id="oborb" cx="40%" cy="35%" r="70%"><Stop offset="0" stopColor="#E4D9FF" /><Stop offset="0.5" stopColor={FROST_INK[2]} /><Stop offset="1" stopColor={OB_BLUE} /></RadialGradient></Defs>
-          <Circle cx={36} cy={36} r={34} fill="url(#oborb)" />
-        </Svg>
-      </Animated.View>
-      <Animated.Text style={[ob.orbLabel, { top: OY - 9, left: OX + 46, opacity: obK(t, [[0.5, 0], [0.53, 1], [0.63, 1], [0.66, 0]]) }]}>Sorting…</Animated.Text>
-      <Animated.Text style={[ob.orbLabel, { top: OY - 9, left: OX + 46, opacity: obK(t, [[0.66, 0], [0.69, 1]]) }]}>Sorted ✓</Animated.Text>
-      {cards.map((cd, j) => {
-        const a = 0.57 + j * 0.05, tone = FROST_INK[cd.c];
-        return (
-          <Animated.View key={j} style={[ob.card, { position: 'absolute', left: j * (cw + 12), top: CY, width: cw, padding: 12, borderRadius: 18, opacity: obK(t, [[a, 0], [a + 0.02, 1]]),
-            transform: [{ translateX: obK(t, [[a, OX - cx(j)], [a + 0.1, 0]], OB_BACK) }, { translateY: obK(t, [[a, OY - CY - 55], [a + 0.1, 0]], OB_BACK) }, { scale: obK(t, [[a, 0.2], [a + 0.1, 1]], OB_BACK) }, { rotate: obK(t, [[a, '0deg'], [a + 0.1, `${(j - 1) * 4}deg`]]) }] }]}>
-            <ObTag label={cd.tag} color={tone} />
-            <Text style={[ob.rowName, { fontSize: 14, marginTop: 8 }]}>{cd.title}</Text>
-            <Animated.Text style={[ob.rowGoal, { color: tone, marginTop: 4, opacity: obK(t, [[0.78, 0], [0.82, 1]]) }]}>{cd.to}</Animated.Text>
-          </Animated.View>
-        );
-      })}
-    </Animated.View>
-  );
-}
-
-// ---------- what people can pick ----------
-const OB_GOALS = () => [
-  // goals: kept up, or a number to reach
-  { mode: 'goal', name: 'Feel rested', kind: 'Keep up', color: 2, often: 7, hint: 'Phone off at 10:30 · Read 20 min', steps: [hb('ob-phone', 'Phone off in bed', ALL, '10:30 pm', '15m'), hb('ob-read', 'Read 20 min', ALL, '9:30 pm'), td(NOW + 2, 'Order blackout curtains', '7:00 pm', '15m')] },
-  { mode: 'goal', name: 'Get stronger', kind: 'Keep up', color: 3, often: 4, hint: 'Workout 4x a week · Walk 30 min', steps: [hb('ob-work', 'Workout', D7(0, 1, 3, 5), '7:20 am', '45m'), hb('ob-walk', 'Walk 30 min', D7(1, 3), '6:00 pm'), td(NOW + 1, 'Pick a gym plan', '8:00 pm', '15m')] },
-  { mode: 'goal', name: 'Save $1,000', kind: 'Number', color: 6, start: 0, target: 1000, unit: '$', log: [], by: dt(NOW + 83), hint: 'Move $100 on Fridays · Cancel a subscription', steps: [hb('ob-save', 'Move $100 to savings', D7(4), '6:00 pm', '15m'), td(NOW + 0, 'Cancel unused subscriptions', '8:00 pm', '15m')] },
-  { mode: 'goal', name: 'Read more', kind: 'Keep up', color: 4, often: 7, hint: 'Read 10 pages at 9 pm · Pick the next book', steps: [hb('ob-pages', 'Read 10 pages', ALL, '9:00 pm', '15m'), td(NOW + 0, 'Pick the next book', '12:30 pm', '15m')] },
-  // projects: a finish line
-  { mode: 'project', name: 'Run a half marathon', tile: 'Half marathon', kind: 'Finish', color: 4, by: dt(NOW + 100), hint: 'Easy runs 3x a week · Sign up for the race', steps: [hb('ob-run', 'Run, easy 3 km', D7(1, 3, 5), '6:00 pm'), hb('ob-long', 'Long run', D7(6), '9:00 am', '1h'), td(NOW + 0, 'Sign up for the race', '8:30 pm', '15m'), td(NOW + 1, 'Buy running shoes', '6:00 pm')] },
-  { mode: 'project', name: 'Launch my side project', tile: 'Side project', kind: 'Finish', color: 0, by: dt(NOW + 23), hint: 'Work on it 3x a week · Ship it', steps: [td(NOW + 0, 'Write the plan', '2:00 pm', '1h'), hb('ob-build', 'Work on it', D7(1, 3, 5), '8:00 pm', '1h'), td(NOW + 4, 'Show it to a friend', '11:00 am'), td(NOW + 7, 'Ship it', '10:00 am')] },
-  { mode: 'project', name: 'Plan a trip', kind: 'Finish', color: 1, by: dt(NOW + 52), hint: 'Book flights · $50 a week to the trip fund', steps: [td(NOW + 1, 'Book flights', '8:00 pm'), td(NOW + 3, 'Pick a hotel', '8:00 pm'), hb('ob-trip', 'Put $50 in the trip fund', D7(4), '6:00 pm', '15m'), td(NOW + 5, 'Make a packing list', '11:00 am', '15m')] },
-  { mode: 'project', name: 'Redo my room', kind: 'Finish', color: 5, by: dt(NOW + 19), hint: 'Pick a colour · Tidy 10 min a day', steps: [td(NOW + 0, 'Pick a paint colour', '7:00 pm', '15m'), hb('ob-tidy', 'Tidy 10 min', ALL, '8:30 pm', '15m'), td(NOW + 4, 'Buy paint', '11:00 am', '1h'), td(NOW + 5, 'Paint the walls', '10:00 am', '1h')] },
-];
-// Your own goal: kind and starter steps guessed from the name, like New goal does.
-function obOwn(name, used, mode) {
-  const gs = guess(name);
-  if (mode === 'project') gs.kind = 'Finish';
-  else if (gs.kind === 'Finish') gs.kind = 'Keep up';
-  const steps = (IDEAS[gs.ideas] || []).map((s) => ({ ...s, id: `own-${s.id}`, ...(s.type === 'todo' ? { date: s.days.some(Boolean) ? Math.max(NOW, WK + s.days.indexOf(1)) : undefined } : {}) }));
-  const color = [5, 0, 4, 1, 3, 2, 6].find((c) => !used.includes(c)) ?? 5;
-  return { name, mode, kind: gs.kind, color, own: true, hint: steps.length ? steps.slice(0, 2).map((s) => s.name).join(' · ') : 'Add its habits and to-dos in Plans', steps,
-    ...(gs.kind === 'Number' ? { start: 0, target: +gs.target || 100, unit: gs.unit, log: [] } : gs.kind === 'Keep up' ? { often: 7 } : {}) };
-}
-// ponytail: keyword sort, same spirit as the old spike's. The real app sorts with AI.
-const OB_DUMP = 'pay rent friday, run 3 times a week, call the dentist, read before bed, gift ideas for Sam';
-const OB_WD = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-const obDays = () => ({ today: NOW, tomorrow: NOW + 1, ...Object.fromEntries(OB_WD.map((d, i) => [d, NOW + ((i - fwd(NOW) + 7) % 7)])) });
-const OB_MATCH = [[/\brun|walk|gym|workout|lift|stretch|swim/, 'Get stronger'], [/sleep|\bbed\b|rest|nap/, 'Feel rested'], [/read|book/, 'Read more'], [/sav(e|ing)|money|budget/, 'Save $1,000'], [/launch|ship|website|project/, 'Launch my side project'], [/race|marathon|\brun|shoes/, 'Run a half marathon'], [/trip|flight|hotel|pack|passport/, 'Plan a trip'], [/room|paint|tidy|clean/, 'Redo my room']];
-const OB_TIMES = { 2: D7(1, 3), 3: D7(1, 3, 5), 4: D7(0, 1, 3, 5), 5: D7(0, 1, 2, 3, 4) };
-function obSort(text, goals) {
-  const OB_DAYS = obDays();
-  return text.split(/,|\n|\band\b/i).map((x) => x.trim()).filter(Boolean).slice(0, 8).map((raw, i) => {
-    const low = raw.toLowerCase();
-    const dayW = Object.keys(OB_DAYS).find((d) => new RegExp(`\\b${d}\\b`).test(low));
-    const times = low.match(/\b(\d|two|three|four|five) times a week\b/);
-    const type = /\bideas?\b|\blist\b|someday|thoughts/.test(low) ? 'note' : times || /every ?day|daily|each (day|morning|night)|before bed|\brun\b|running|walk|meditat|journal|stretch|\bread\b/.test(low) ? 'habit' : 'todo';
-    let name = raw.replace(/\b(\d|two|three|four|five) times a week\b|\bevery ?day\b|\bdaily\b|\bagain\b/gi, '');
-    if (dayW && type !== 'note') name = name.replace(new RegExp(`\\s*\\b(on )?${dayW}\\b`, 'i'), '');
-    name = name.replace(/\s+/g, ' ').trim();
-    name = name.charAt(0).toUpperCase() + name.slice(1);
-    const g = type !== 'note' ? goals.find((x) => OB_MATCH.some(([re, n]) => n === x.name && re.test(low)) || (x.own && low.includes(x.name.toLowerCase().split(' ')[0]))) : null;
-    const n = times ? ({ two: 2, three: 3, four: 4, five: 5 }[times[1]] || +times[1]) : 7;
-    const step = type === 'habit' ? hb(`dump-${i}`, name, OB_TIMES[n] || ALL, /bed|read/.test(low) ? '9:30 pm' : /run|walk|gym|workout/.test(low) ? '6:00 pm' : '7:00 pm', '30m')
-      : type === 'todo' ? { ...td(OB_DAYS[dayW] ?? NOW, name), when: 'Anytime' } : null;
-    const dest = type === 'note' ? 'Notes' : g ? g.name : type === 'todo' ? `My Day, ${dayW && OB_DAYS[dayW] !== NOW ? longDate(dt(OB_DAYS[dayW])) : 'today'}` : `My Day, ${summary(step).split(', at')[0]}`;
-    return { i, type, name, raw, g: g?.name ?? null, step, dest };
-  });
-}
-const OB_TYPE = { todo: ['TO-DO', 0], habit: ['HABIT', 3], note: ['NOTE', 2] };
-
-const OB_PAGES = ['intro', 'myday', 'plans', 'rhythm', 'notes', 'signin', 'goals', 'steps', 'dump', 'unfold', 'paywall'];
-const OB_EXPLAIN = {
-  intro: { eyebrow: 'TSUMIKI', title: 'Plan your day.\nClear your head.', sub: 'Set a goal or start a project. Break it into habits and to-dos. Tsumiki stacks them into your day.', Demo: ObIntroDemo, glow: 0 },
-  myday: { eyebrow: 'MY DAY', title: 'Your day,\nin blocks', sub: 'Habits and to-dos land on today in their goal colour. Tick them off as you go.', Demo: ObMyDayDemo, glow: 0 },
-  plans: { eyebrow: 'PLANS', title: 'Goals and\nprojects', sub: 'A goal you keep up, like sleeping better. A project you finish, like a half marathon. Both hold habits and to-dos.', Demo: ObPlansDemo, glow: 4 },
-  rhythm: { eyebrow: 'RHYTHM', title: "See if you're\non track", sub: 'Every goal gets a card: how far along it is and the pace that gets you there.', Demo: ObRhythmDemo, glow: 3 },
-  notes: { eyebrow: 'NOTES', title: 'Empty your head', sub: 'Type or say everything. Tsumiki sorts it into to-dos, habits and notes.', Demo: ObNotesDemo, glow: 2 },
-};
-const OB_EXPLAIN_KEYS = Object.keys(OB_EXPLAIN);
-const OB_BUILD = ['goals', 'steps', 'dump', 'unfold'];
-const OB_GLOW = { signin: OB_BLUE, goals: FROST_INK[1], steps: FROST_INK[3], dump: FROST_INK[2], unfold: FROST_INK[0], paywall: OB_BLUE };
 
 // ---------- paywall: the real Paywall's layout (components/Paywall.tsx), redrawn in Frost and animated like the intro ----------
 // Same pieces in the same places: three tilted cards up top, TSUMIKI PRO, what Pro adds, one bar of plans, one button.
@@ -3294,7 +3083,7 @@ function ObPaywall(props) {
             <Text style={pw.cardTitle}>To-dos</Text>
             {todos.map((x, j) => (
               <View key={j} style={pw.todoRow}>
-                <Box done={j === 0 && tick} tone={x.c} size={13} />
+                <Box quiet done={j === 0 && tick} tone={x.c} size={13} />
                 <Text style={[pw.small, j === 0 && tick && { color: '#9AA0AC', textDecorationLine: 'line-through' }]} numberOfLines={1}>{x.n}</Text>
               </View>
             ))}
@@ -3430,457 +3219,10 @@ const pw = StyleSheet.create({
 });
 
 // Days, time and length for one step, opened in place on the steps page.
-const OB_AT = ["7:00 am", "12:30 pm", "6:00 pm", "9:00 pm"];
-const obWhen = () => {
-  let sat = NOW + ((5 - fwd(NOW) + 7) % 7);
-  if (sat <= NOW + 1) sat += 7; // never the same chip as Today or Tomorrow
-  return [[NOW, 'Today'], [NOW + 1, 'Tomorrow'], [sat, `Sat, ${shortDate(dt(sat))}`], [null, 'No set day']];
-};
-function ObStepEdit({ s, tone, set }) {
-  const chip = (on, label, onPress, round) => (
-    <Pressable key={label + (round || '')} onPress={onPress} style={[round ? ob.dayChip : ob.whenChip, { backgroundColor: on ? tone : '#F1F3F7' }]}>
-      <Text style={[ob.whenText, { color: on ? '#FFFFFF' : OB_INK }]}>{label}</Text>
-    </Pressable>
-  );
-  const pickDate = (d) => set(d ? { date: d, days: d >= WK && d < WK + 7 ? D7(d - WK) : D7() } : { date: undefined, days: D7() });
-  return (
-    <View style={[ob.stepEdit, { borderColor: rgba(tone, 0.3), backgroundColor: rgba(tone, 0.06) }]}>
-      <Text style={ob.editLbl}>{s.type === 'habit' ? 'How often' : 'When'}</Text>
-      <View style={ob.chipRow}>
-        {s.type === 'habit'
-          ? DN.map((d, i) => chip(!!s.days[i], d[0], () => set({ freq: 0, days: s.days.map((v, j) => (j === i ? (v ? 0 : 1) : v)) }), i))
-          : obWhen().map(([d, l]) => chip(d ? s.date === d : !s.date && !s.days.some(Boolean), l, () => pickDate(d)))}
-      </View>
-      <Text style={ob.editLbl}>What time</Text>
-      <View style={ob.chipRow}>
-        {(s.when === 'time' && !OB_AT.includes(s.at) ? [s.at, ...OB_AT] : OB_AT).map((t) => chip(s.when === 'time' && s.at === t, t, () => set({ when: 'time', at: t })))}
-        {chip(s.when !== 'time', 'Anytime', () => set({ when: 'Anytime' }))}
-      </View>
-      {s.when === 'time' && <>
-        <Text style={ob.editLbl}>How long</Text>
-        <View style={ob.chipRow}>{(['15m', '30m', '1h'].includes(s.len) ? ['15m', '30m', '1h'] : ['15m', '30m', s.len, '1h']).map((l) => chip(s.len === l, lenTxt(l), () => set({ len: l })))}</View>
-      </>}
-    </View>
-  );
-}
-
-// pages: the intro slides before sign-in (welcome), or the build pages after it. paywall(plan, finish) draws the paywall page.
-function Onboard(props) {
-  const { onDone, pages = OB_PAGES, paywall = null } = props;
-  const insets = useSafeAreaInsets();
-  const { p } = useLocalSearchParams();
-  const [i, setI] = useState(Math.max(0, pages.indexOf(p)));
-  const [dir, setDir] = useState(1);
-  const page = pages[i];
-  const go = (n) => { Keyboard.dismiss(); setDir(n >= i ? 1 : -1); setI(Math.max(0, Math.min(pages.length - 1, n))); };
-  const next = () => (i === pages.length - 1 ? finish() : go(i + 1));
-  const [tiles, setTiles] = useState(OB_GOALS);
-  const [mode, setMode] = useState('goal'); // set up a goal or a project
-  const [picked, setPicked] = useState([]); // the one goal or project picked (array so the rest stays general)
-  const [stepKind, setStepKind] = useState('habit');
-  const [openStep, setOpenStep] = useState(null); // step opened to set its days and time
-  const [stepText, setStepText] = useState('');
-  const [listening, setListening] = useState(false);
-  const [burst, setBurst] = useState(null);
-  const [ownOpen, setOwnOpen] = useState(false);
-  const [ownText, setOwnText] = useState('');
-  const [extra, setExtra] = useState([]); // loose to-dos typed on the steps page
-  const [extraText, setExtraText] = useState('');
-  const [dump, setDump] = useState('');
-  const [phase, setPhase] = useState('type'); // type | sorting | sorted
-  const [sorted, setSorted] = useState([]);
-  const typer = useRef(null);
-  const goals = tiles.filter((g) => picked.includes(g.name));
-  const toggleGoal = (g) => {
-    if (picked.includes(g.name)) return setPicked([]);
-    setPicked([g.name]);
-    setBurst({ name: g.name, k: Date.now() });
-  };
-  const addOwn = (text) => {
-    const name = text.trim();
-    setOwnOpen(false); setOwnText('');
-    if (!name || tiles.some((g) => g.name.toLowerCase() === name.toLowerCase())) return;
-    springNext();
-    const g = obOwn(name, [], mode);
-    setTiles((ts) => [...ts, g]);
-    setPicked([g.name]); setBurst({ name: g.name, k: Date.now() });
-  };
-  // Your own habit (every day at 7 pm) or to-do (today, any time) on the goal; times can change later in the app.
-  const addStep = (g, text) => {
-    const name = text.trim();
-    setStepText('');
-    if (!name) return;
-    springNext();
-    const nm = name.charAt(0).toUpperCase() + name.slice(1), id = `mine-${Date.now()}`;
-    const s = stepKind === 'habit' ? hb(id, nm, ALL, '7:00 pm') : { ...td(NOW, nm), id, when: 'Anytime' };
-    setTiles((ts) => ts.map((x) => (x.name === g.name ? { ...x, steps: [...x.steps, s] } : x)));
-    setOpenStep(id); // your own step opens so you can set when it happens
-  };
-  const editStep = (g, s, patch) => setTiles((ts) => ts.map((x) => (x.name === g.name ? { ...x, steps: x.steps.map((v) => (v.id === s.id ? { ...v, ...patch } : v)) } : x)));
-  const toggleStep = (g, s) => setTiles((ts) => ts.map((x) => (x.name === g.name ? { ...x, steps: x.steps.map((v) => (v.id === s.id ? { ...v, on: !v.on } : v)) } : x)));
-  const addExtra = (text) => {
-    const name = text.trim();
-    setExtraText('');
-    if (!name) return;
-    springNext();
-    setExtra((xs) => [...xs, { ...td(NOW, name.charAt(0).toUpperCase() + name.slice(1)), when: 'Anytime', id: `extra-${Date.now()}` }]);
-  };
-  // The dump types itself in, like someone talking, until they tap the box to type their own.
-  const autoType = () => {
-    clearInterval(typer.current);
-    let n = 0;
-    setDump(''); setListening(true);
-    typer.current = setInterval(() => { n += 2; setDump(OB_DUMP.slice(0, n)); if (n >= OB_DUMP.length) { clearInterval(typer.current); setListening(false); } }, 40);
-  };
-  useEffect(() => () => clearInterval(typer.current), []);
-  const sortIt = () => {
-    clearInterval(typer.current); setListening(false); Keyboard.dismiss();
-    setPhase('sorting');
-    setTimeout(() => { setSorted(obSort(dump, goals)); setPhase('sorted'); }, 1300);
-  };
-  // What the plan looks like now: picked goals with their switched-on steps, plus loose to-dos and dump items.
-  const built = () => {
-    const fresh = (s) => (s.type === 'habit' ? { ...s, from: NOW } : s);
-    const gs = goals.map((g) => ({ ...g, steps: [...g.steps.filter((s) => s.on), ...sorted.filter((x) => x.step && x.g === g.name).map((x) => x.step)].map(fresh) }));
-    const loose = [...extra, ...sorted.filter((x) => x.step && !x.g).map((x) => x.step)].map(fresh);
-    const notes = sorted.filter((x) => x.type === 'note').map((x) => ({ id: `ob-${x.i}`, day: 'Today', title: x.name, parts: [{ h: '', b: x.raw }] }));
-    return { goals: gs, loose, notes };
-  };
-  const finish = () => onDone(built());
-  const ei = OB_EXPLAIN_KEYS.indexOf(page), bi = OB_BUILD.indexOf(page);
-  const glow = ei >= 0 ? FROST_INK[OB_EXPLAIN[page].glow] : OB_GLOW[page];
-
-  const body = () => {
-    if (ei >= 0) {
-      const e = OB_EXPLAIN[page];
-      return (
-        <>
-          <e.Demo />
-          <View style={{ alignItems: 'center', marginTop: 14 }}>
-            <ObPop delay={60}><Text style={ob.eyebrow}>{e.eyebrow}</Text></ObPop>
-            <ObReveal text={e.title} style={ob.h1} center delay={140} />
-            <ObPop delay={520}><Text style={[ob.sub, { textAlign: 'center' }]}>{e.sub}</Text></ObPop>
-          </View>
-        </>
-      );
-    }
-    if (page === 'goals')
-      return (
-        <>
-          <ObReveal text={'What do you want\nto start with?'} style={ob.h2} delay={60} gap={8} />
-          <ObPop delay={380}><Text style={ob.sub}>Pick one to set up now. Add more any time in Plans.</Text></ObPop>
-          <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
-            {[['goal', 'A goal', 'Something you keep up, or a number to reach'], ['project', 'A project', 'Something with a finish line']].map(([id, label, line], j) => {
-              const on = mode === id;
-              return (
-                <ObPop key={id} delay={300 + j * 80} style={{ flex: 1 }}>
-                  <Pressable onPress={() => { if (!on) { springNext(); setMode(id); setPicked([]); setOwnOpen(false); } }} style={[ob.tile, { minHeight: 0 }, on && { backgroundColor: '#FFFFFF', borderColor: OB_BLUE }]}>
-                    <Text style={[ob.rowName, { fontSize: 17 }]}>{label}</Text>
-                    <Text style={[ob.rowGoal, { color: OB_MUTED, marginTop: 3, lineHeight: 15 }]}>{line}</Text>
-                  </Pressable>
-                </ObPop>
-              );
-            })}
-          </View>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 }}>
-            {tiles.filter((g) => g.mode === mode).map((g, j) => {
-              const on = picked.includes(g.name), tone = FROST_INK[g.color];
-              return (
-                <ObPop key={`${mode}-${g.name}`} delay={120 + j * 45} style={{ width: (OB_SW - 10) / 2 }}>
-                  <Pressable onPress={() => toggleGoal(g)} style={[ob.tile, on && { backgroundColor: '#FFFFFF', borderColor: tone }, !on && picked.length > 0 && { opacity: 0.55 }]}>
-                    <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: tone }} />
-                    <Text style={[ob.rowName, { fontSize: 16, marginTop: 8 }]} numberOfLines={1}>{g.tile ?? g.name}</Text>
-                    <Text style={[ob.rowGoal, { color: OB_MUTED, marginTop: 3, lineHeight: 15 }]} numberOfLines={2}>{g.hint}</Text>
-                    {on && <View style={[ob.tick, { backgroundColor: tone }]}><Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>✓</Text></View>}
-                    {on && burst?.name === g.name && <ObBurst key={burst.k} color={tone} size={70} />}
-                  </Pressable>
-                </ObPop>
-              );
-            })}
-            <ObPop key={`own-${mode}`} delay={300} style={{ width: OB_SW }}>
-              {ownOpen ? (
-                <View style={[ob.tile, { minHeight: 0, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center' }]}>
-                  <TextInput autoFocus value={ownText} onChangeText={setOwnText} onSubmitEditing={(e) => addOwn(e.nativeEvent.text)} placeholder={mode === 'goal' ? 'Name your goal, like Drink more water' : 'Name your project, like Plan a wedding'} placeholderTextColor="#9AA0AC" returnKeyType="done" style={{ flex: 1, fontSize: 16, fontWeight: '600', color: OB_INK, paddingVertical: 4 }} />
-                  <Pressable hitSlop={10} onPress={() => addOwn(ownText)}><Text style={{ fontSize: 15, fontWeight: '800', color: OB_BLUE }}>Add</Text></Pressable>
-                </View>
-              ) : (
-                <Pressable onPress={() => setOwnOpen(true)} style={[ob.tile, { minHeight: 0, alignItems: 'center' }]}><Text style={[ob.rowName, { fontSize: 16 }]}>＋ Your own {mode}</Text></Pressable>
-              )}
-            </ObPop>
-          </View>
-        </>
-      );
-    if (page === 'steps')
-      return (
-        <>
-          <ObReveal text={'Here are your\nsteps'} style={ob.h2} delay={60} gap={8} />
-          <ObPop delay={380}><Text style={ob.sub}>Tap a step to set its days and time. Add your own, or switch off what doesn't fit.</Text></ObPop>
-          <View style={{ gap: 12, marginTop: 20 }}>
-            {goals.map((g, gi) => {
-              const tone = FROST_INK[g.color];
-              return (
-                <ObPop key={g.name} delay={350 + gi * 120} style={[ob.card, { padding: 16 }]}>
-                  <View style={ob.cardHead}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: tone }} /><Text style={[ob.rowName, { fontSize: 16 }]} numberOfLines={1}>{g.name}</Text></View>
-                    <ObTag label={KIND_LABEL[g.kind]} color={tone} />
-                  </View>
-                  {!g.steps.length && <Text style={[ob.rowGoal, { color: OB_MUTED, marginTop: 10, fontSize: 13 }]}>No steps yet. Add habits and to-dos for it in Plans.</Text>}
-                  {g.steps.map((s) => (
-                    <View key={s.id}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 12 }}>
-                        <Pressable hitSlop={10} onPress={() => toggleStep(g, s)}><Box done={s.on} tone={tone} round={s.type === 'habit'} size={20} /></Pressable>
-                        <Pressable onPress={() => { springNext(); setOpenStep(openStep === s.id ? null : s.id); }} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', opacity: s.on ? 1 : 0.45 }}>
-                          <View style={{ flex: 1 }}>
-                            <Text style={[ob.rowName, { fontSize: 15 }]}>{s.name}</Text>
-                            <Text style={[ob.rowGoal, { color: openStep === s.id ? tone : OB_MUTED }]}>{s.type === 'habit' ? 'Habit' : 'To-do'} · {summary(s)}</Text>
-                          </View>
-                          <View style={[ob.editPill, { backgroundColor: openStep === s.id ? tone : rgba(tone, 0.12) }]}><Text style={[ob.whenText, { color: openStep === s.id ? '#FFFFFF' : tone }]}>{openStep === s.id ? 'Done' : 'Edit'}</Text></View>
-                        </Pressable>
-                      </View>
-                      {openStep === s.id && <ObStepEdit s={s} tone={tone} set={(patch) => editStep(g, s, { ...patch, on: true })} />}
-                    </View>
-                  ))}
-                  <View style={{ flexDirection: 'row', gap: 6, marginTop: 16 }}>
-                    {[['habit', 'Habit'], ['todo', 'To-do']].map(([k, l]) => (
-                      <Pressable key={k} onPress={() => setStepKind(k)} style={[ob.kindChip, stepKind === k && { backgroundColor: tone, borderColor: tone }]}><Text style={[ob.kindChipText, stepKind === k && { color: '#FFFFFF' }]}>{l}</Text></Pressable>
-                    ))}
-                  </View>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, borderRadius: 12, backgroundColor: '#F1F3F7', paddingHorizontal: 12 }}>
-                    <TextInput value={stepText} onChangeText={setStepText} onSubmitEditing={(e) => addStep(g, e.nativeEvent.text)} blurOnSubmit={false} placeholder={stepKind === 'habit' ? 'Add a habit, like Stretch' : 'Add a to-do, like Book a check-up'} placeholderTextColor="#9AA0AC" returnKeyType="done" style={{ flex: 1, height: 44, fontSize: 15, color: OB_INK }} />
-                    <Pressable hitSlop={10} onPress={() => addStep(g, stepText)}><Text style={{ fontSize: 15, fontWeight: '800', color: tone }}>Add</Text></Pressable>
-                  </View>
-                </ObPop>
-              );
-            })}
-            <ObPop delay={350 + goals.length * 120} style={[ob.card, { padding: 16 }]}>
-              <Text style={[ob.rowName, { fontSize: 16 }]}>Anything else to get done?</Text>
-              <Text style={[ob.rowGoal, { color: OB_MUTED, marginTop: 2, fontSize: 13 }]}>{`To-dos that aren't part of your ${mode} go straight to today.`}</Text>
-              {extra.map((x) => (
-                <View key={x.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 12 }}>
-                  <Box done={false} tone={SAND[1]} size={20} />
-                  <Text style={[ob.rowName, { fontSize: 15, flex: 1 }]}>{x.name}</Text>
-                  <Pressable hitSlop={10} onPress={() => { springNext(); setExtra((xs) => xs.filter((v) => v.id !== x.id)); }}><Text style={{ fontSize: 18, color: OB_MUTED }}>×</Text></Pressable>
-                </View>
-              ))}
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, borderRadius: 12, backgroundColor: '#F1F3F7', paddingHorizontal: 12 }}>
-                <TextInput value={extraText} onChangeText={setExtraText} onSubmitEditing={(e) => addExtra(e.nativeEvent.text)} blurOnSubmit={false} placeholder="Add a to-do, like Call mom" placeholderTextColor="#9AA0AC" returnKeyType="done" style={{ flex: 1, height: 44, fontSize: 15, color: OB_INK }} />
-                <Pressable hitSlop={10} onPress={() => addExtra(extraText)}><Text style={{ fontSize: 15, fontWeight: '800', color: OB_BLUE }}>Add</Text></Pressable>
-              </View>
-            </ObPop>
-          </View>
-        </>
-      );
-    if (page === 'dump')
-      return (
-        <>
-          <ObReveal text={'Try a brain dump'} style={ob.h2} delay={60} gap={8} />
-          <ObPop delay={380}><Text style={ob.sub}>Type everything on your mind, in any order. Tsumiki puts each thing in its place: your day, your {mode}, or Notes.</Text></ObPop>
-          {phase === 'type' && (
-            <ObPop delay={450} style={[ob.card, { marginTop: 20, padding: 16, minHeight: 190 }]}>
-              <TextInput multiline value={dump} onFocus={() => { clearInterval(typer.current); setListening(false); }} onChangeText={setDump} placeholder="What's on your mind? Bills, errands, ideas, habits you want to start…" placeholderTextColor="#9AA0AC" style={{ fontSize: 18, lineHeight: 26, fontWeight: '500', color: OB_INK, minHeight: 120, textAlignVertical: 'top' }} />
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
-                {listening ? <Text style={[ob.rowGoal, { color: OB_MUTED, fontSize: 13 }]}>Listening…</Text>
-                  : <Pressable hitSlop={8} onPress={autoType}><Text style={{ fontSize: 14, fontWeight: '700', color: OB_BLUE }}>Use an example</Text></Pressable>}
-                <Pressable onPress={autoType} style={ob.mic}><ObPulse color={FROST_INK[2]} radius={24} /><View style={{ width: 14, height: 20, borderRadius: 7, backgroundColor: '#fff' }} /></Pressable>
-              </View>
-            </ObPop>
-          )}
-          {phase === 'sorting' && <ObOrb />}
-          {phase === 'sorted' && (
-            <View style={{ marginTop: 20, gap: 10 }}>
-              <ObPop delay={0}><Text style={[ob.eyebrow, { textAlign: 'left' }]}>SORTED ✓  {sorted.length} THINGS</Text></ObPop>
-              {sorted.map((x, j) => {
-                const [label, c] = OB_TYPE[x.type], g = goals.find((v) => v.name === x.g), tone = g ? FROST_INK[g.color] : FROST_INK[c];
-                return (
-                  <ObPop key={x.i} delay={80 + j * 110} from={30} style={[ob.card, { padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
-                    <ObTag label={label} color={FROST_INK[c]} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={[ob.rowName, { fontSize: 15 }]}>{x.name}</Text>
-                      <Text style={[ob.rowGoal, { color: tone }]}>→ {x.dest}</Text>
-                    </View>
-                  </ObPop>
-                );
-              })}
-            </View>
-          )}
-        </>
-      );
-    if (page === 'unfold') return <ObUnfold plan={built()} />;
-    return null;
-  };
-
-  const footer = () => {
-    if (page === 'goals') return <ObCta label={picked.length ? 'Next' : `Pick a ${mode}`} disabled={!picked.length} onPress={next} />;
-    if (page === 'dump') return phase === 'sorted' ? <ObCta label="Add to my plan" onPress={next} /> : <ObCta label={phase === 'sorting' ? 'Sorting…' : 'Sort it'} disabled={!dump.trim() || phase === 'sorting'} onPress={sortIt} />;
-    if (page === 'unfold') return <ObCta label="Looks good" onPress={next} />;
-    return <ObCta label={page === 'intro' ? 'Get started' : 'Next'} onPress={next} />;
-  };
-
-  if (page === 'paywall') return <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, top: 0 }}>{paywall ? paywall(built(), finish) : <ObPaywall plan={built()} onBuy={finish} />}</View>;
-  // Sign-in looks different on purpose: the stack on the photo, the choice on a white sheet.
-  if (page === 'signin')
-    return (
-      <View style={{ flex: 1, paddingTop: insets.top }}>
-        <ObGlow key="signin" color={OB_BLUE} />
-        <View style={[ob.header]}>
-          <Pressable hitSlop={12} onPress={() => go(i - 1)}><View style={ob.navPill}><Text style={ob.nav}>‹ Back</Text></View></Pressable>
-        </View>
-        <ObEnter dir={dir}>
-          <View style={{ flex: 1, justifyContent: 'center' }}><ObIntroDemo small /></View>
-          <ObPop delay={250} from={80} style={[ob.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 10 }]}>
-            <View style={{ width: 40, height: 5, borderRadius: 3, backgroundColor: '#D5D9E1', alignSelf: 'center', marginBottom: 18 }} />
-            <ObReveal text="Save your plan" style={[ob.h1, { color: OB_INK, textShadowColor: 'transparent', fontSize: 34, lineHeight: 40 }]} center delay={450} />
-            <ObPop delay={750}><Text style={[ob.sub, { color: OB_MUTED, textAlign: 'center', textShadowColor: 'transparent', marginBottom: 22 }]}>Sign in so your plan is here tomorrow.</Text></ObPop>
-            <View style={{ gap: 10 }}>
-              <ObCta label={'\uF8FF  Continue with Apple'} bg="#000000" onPress={next} />
-              <ObCta label="Continue with email" bg="#FFFFFF" fg={OB_INK} onPress={next} style={{ borderWidth: 1.5, borderColor: '#D5D9E1' }} />
-            </View>
-            <Text style={[ob.fine, { color: OB_MUTED, textShadowColor: 'transparent', marginTop: 14 }]}>By continuing you agree to the Terms and Privacy Policy.</Text>
-          </ObPop>
-        </ObEnter>
-      </View>
-    );
-
-  return (
-    <View style={{ flex: 1, paddingTop: insets.top }}>
-      <ObGlow key={glow} color={glow} />
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, paddingBottom: insets.bottom + 6 }}>
-        <View style={ob.header}>
-          <Pressable hitSlop={12} disabled={!i} onPress={() => (page === 'dump' && phase !== 'type' ? (setPhase('type'), setSorted([])) : go(i - 1))} style={{ width: 84, opacity: i ? 1 : 0 }}>
-            <View style={ob.navPill}><Text style={ob.nav}>‹ Back</Text></View>
-          </Pressable>
-          {bi >= 0 ? <ObSegs n={OB_BUILD.length} at={bi} /> : <View style={{ flex: 1 }} />}
-          <Pressable hitSlop={12} disabled={ei < 0} onPress={() => (pages.includes('signin') ? go(pages.indexOf('signin')) : finish())} style={{ width: 84, alignItems: 'flex-end', opacity: ei >= 0 ? 1 : 0 }}>
-            <View style={ob.navPill}><Text style={ob.nav}>Skip</Text></View>
-          </Pressable>
-        </View>
-        <ScrollView key={page} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 24, flexGrow: 1 }}>
-          <ObEnter dir={dir}>{body()}</ObEnter>
-        </ScrollView>
-        <View style={{ paddingHorizontal: 20, gap: 12, paddingTop: 6, marginBottom: page === 'paywall' ? 4 : OB_LIFT }}>
-          {ei >= 0 && <View style={{ flexDirection: 'row', justifyContent: 'center' }}>{OB_EXPLAIN_KEYS.map((pg, j) => <ObDot key={pg} on={j === ei} />)}</View>}
-          {footer()}
-        </View>
-      </KeyboardAvoidingView>
-    </View>
-  );
-}
-// The orb while the dump sorts: pops in, breathes, sparks fly.
-function ObOrb() {
-  const v = useRef(new Animated.Value(0)).current;
-  const t = useObLoop(900);
-  useEffect(() => { Animated.spring(v, { toValue: 1, useNativeDriver: true, damping: 9, stiffness: 160 }).start(); }, []);
-  return (
-    <View style={{ height: 300, alignItems: 'center', justifyContent: 'center' }}>
-      <Animated.View style={{ width: 120, height: 120, transform: [{ scale: Animated.multiply(v, obK(t, [[0, 1], [0.5, 1.08], [1, 1]])) }] }}>
-        <ObBurst color={FROST_INK[2]} size={110} />
-        <Svg width={120} height={120}>
-          <Defs><RadialGradient id="oborb2" cx="40%" cy="35%" r="70%"><Stop offset="0" stopColor="#E4D9FF" /><Stop offset="0.5" stopColor={FROST_INK[2]} /><Stop offset="1" stopColor={OB_BLUE} /></RadialGradient></Defs>
-          <Circle cx={60} cy={60} r={56} fill="url(#oborb2)" />
-        </Svg>
-      </Animated.View>
-      <Text style={[ob.sub, { marginTop: 22 }]}>Sorting…</Text>
-    </View>
-  );
-}
-// "Your day is ready": today's rows fly in one by one and land in their slots, in goal colours; then the goals line up under it.
-function ObUnfold({ plan }) {
-  const items = itemsOn(plan.goals, plan.loose, NOW);
-  const shown = items.slice(0, 9);
-  const vals = useRef(shown.map(() => new Animated.Value(0))).current;
-  const ready = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    Animated.sequence([Animated.delay(550), Animated.stagger(150, vals.map((v) => Animated.spring(v, { toValue: 1, useNativeDriver: true, damping: 12, stiffness: 120 }))),
-      Animated.spring(ready, { toValue: 1, useNativeDriver: true, damping: 10, stiffness: 160 })]).start();
-  }, []);
-  return (
-    <>
-      <ObReveal text={'Your day\nis ready'} style={ob.h2} delay={60} gap={8} />
-      <ObPop delay={380}><Text style={ob.sub}>{items.length} {items.length === 1 ? 'thing' : 'things'} on today, in the colour of what it's for. Your {plan.goals[0]?.kind === 'Finish' ? 'project' : 'goal'} is under it, in Plans.</Text></ObPop>
-      <View style={[ob.card, { marginTop: 18, paddingHorizontal: 16, paddingVertical: 8 }]}>
-        <View style={[ob.cardHead, { height: 34 }]}>
-          <Text style={ob.k}>{dt(NOW).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }).toUpperCase()}</Text>
-          <Animated.Text style={[ob.status, { color: FROST_INK[3], opacity: ready, transform: [{ scale: ready.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }) }] }]}>Ready ✓</Animated.Text>
-        </View>
-        {!shown.length && <Text style={[ob.rowGoal, { color: OB_MUTED, fontSize: 14, paddingVertical: 14 }]}>Nothing lands on today. Your steps start later this week.</Text>}
-        {shown.map((x, j) => {
-          const tone = toneOf(x.g, x.s)[1], v = vals[j], side = j % 2 ? 1 : -1;
-          return (
-            <Animated.View key={x.key} style={{ flexDirection: 'row', alignItems: 'center', height: 50, borderTopWidth: j ? StyleSheet.hairlineWidth : 0, borderColor: 'rgba(20,24,34,0.12)', opacity: obK(v, [[0, 0], [0.3, 1]]),
-              transform: [{ translateX: v.interpolate({ inputRange: [0, 1], outputRange: [side * 140, 0] }) }, { translateY: v.interpolate({ inputRange: [0, 1], outputRange: [-30, 0] }) }, { rotate: v.interpolate({ inputRange: [0, 1], outputRange: [`${side * 9}deg`, '0deg'] }) }, { scale: v.interpolate({ inputRange: [0, 1], outputRange: [1.15, 1] }) }] }}>
-              <Text style={ob.time}>{x.s.when === 'Anytime' ? 'Any' : x.t}</Text>
-              <View style={{ width: 20, height: 20, borderRadius: x.s.type === 'habit' ? 10 : 5, borderWidth: 2, borderColor: tone, marginRight: 12 }} />
-              <View style={{ flex: 1 }}>
-                <Text style={ob.rowName} numberOfLines={1}>{x.s.name}</Text>
-                <Text style={[ob.rowGoal, { color: x.g ? tone : OB_MUTED }]} numberOfLines={1}>{x.g ? `↳ ${x.g.name}` : 'On its own'}</Text>
-              </View>
-            </Animated.View>
-          );
-        })}
-        {items.length > shown.length && <Text style={[ob.rowGoal, { color: OB_MUTED, fontSize: 13, paddingVertical: 8 }]}>+{items.length - shown.length} more</Text>}
-      </View>
-      {plan.goals.map((g) => {
-        const tone = FROST_INK[g.color], hab = g.steps.filter((s) => s.type === 'habit').length;
-        return (
-          <Animated.View key={g.name} style={[ob.card, { marginTop: 14, padding: 16, opacity: ready, transform: [{ translateY: ready.interpolate({ inputRange: [0, 1], outputRange: [30, 0] }) }] }]}>
-            <View style={ob.cardHead}><Text style={ob.k}>{g.kind === 'Finish' ? 'YOUR PROJECT' : 'YOUR GOAL'}</Text><ObTag label={KIND_LABEL[g.kind]} color={tone} /></View>
-            <Text style={{ fontSize: 20, fontWeight: '800', color: OB_INK, letterSpacing: -0.3, marginTop: 8 }}>{g.name}</Text>
-            <Text style={[ob.rowGoal, { color: OB_MUTED, marginTop: 2 }]}>{metaOf(g)} · {hab} {hab === 1 ? 'habit' : 'habits'} · {g.steps.length - hab} to-dos</Text>
-            <View style={{ height: 8, borderRadius: 4, backgroundColor: rgba(tone, 0.14), marginTop: 12 }} />
-            {g.steps.map((s) => (
-              <View key={s.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 12 }}>
-                <View style={{ width: 18, height: 18, borderRadius: s.type === 'habit' ? 9 : 5, borderWidth: 2, borderColor: tone }} />
-                <View style={{ flex: 1 }}><Text style={[ob.rowName, { fontSize: 14 }]}>{s.name}</Text><Text style={[ob.rowGoal, { color: OB_MUTED }]}>{s.type === 'habit' ? 'Habit' : 'To-do'} · {summary(s)}</Text></View>
-              </View>
-            ))}
-          </Animated.View>
-        );
-      })}
-      {plan.notes.length > 0 && <Animated.View style={{ marginTop: 12, opacity: ready, alignSelf: 'flex-start' }}><ObChip t={`${plan.notes.length} in Notes`} c={2} /></Animated.View>}
-    </>
-  );
-}
 const ob = StyleSheet.create({
-  h1: { fontSize: 40, lineHeight: 46, fontWeight: '800', letterSpacing: -0.8, color: '#FFFFFF', textAlign: 'center', ...ON_PHOTO },
-  h2: { fontSize: 36, lineHeight: 42, fontWeight: '800', letterSpacing: -0.8, color: '#FFFFFF', ...ON_PHOTO },
-  eyebrow: { fontSize: 12, fontWeight: '800', letterSpacing: 2, color: '#FFFFFF', textAlign: 'center', marginBottom: 8, ...ON_PHOTO },
-  sub: { fontSize: 16, lineHeight: 22, fontWeight: '500', color: '#FFFFFF', marginTop: 10, ...ON_PHOTO },
-  fine: { fontSize: 12.5, lineHeight: 17, fontWeight: '500', color: '#FFFFFF', textAlign: 'center', ...ON_PHOTO },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 22, shadowColor: '#0B1020', shadowOpacity: 0.16, shadowRadius: 18, shadowOffset: { width: 0, height: 8 } },
-  frost: { backgroundColor: 'rgba(255,255,255,0.88)', borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.75)' },
-  sheet: { backgroundColor: '#F4F6FA', borderTopLeftRadius: 32, borderTopRightRadius: 32, paddingHorizontal: 24, paddingTop: 10 },
-  tile: { backgroundColor: 'rgba(255,255,255,0.88)', borderRadius: 18, padding: 14, minHeight: 104, borderWidth: 2.5, borderColor: 'transparent' },
-  tick: { position: 'absolute', top: 10, right: 10, width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  badge: { position: 'absolute', top: -11, alignSelf: 'center', paddingHorizontal: 10, height: 22, borderRadius: 11, justifyContent: 'center' },
-  k: { fontSize: 11, fontWeight: '700', letterSpacing: 1.3, color: OB_MUTED },
-  status: { fontSize: 13, fontWeight: '700' },
-  statusAbs: { position: 'absolute', right: 0, top: 0, width: 120, textAlign: 'right' },
-  cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  time: { width: 44, fontSize: 12, fontWeight: '600', color: OB_MUTED },
-  rowName: { fontSize: 15, fontWeight: '700', color: OB_INK },
-  rowGoal: { fontSize: 12, fontWeight: '600' },
-  tag: { paddingHorizontal: 9, height: 22, borderRadius: 11, justifyContent: 'center', alignSelf: 'flex-start' },
-  tagText: { fontSize: 10.5, fontWeight: '800', letterSpacing: 0.4 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 34, paddingHorizontal: 12, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.92)', shadowColor: '#0B1020', shadowOpacity: 0.14, shadowRadius: 8, shadowOffset: { width: 0, height: 3 } },
-  chipText: { fontSize: 13, fontWeight: '700', color: OB_INK },
-  orbLabel: { position: 'absolute', fontSize: 13, fontWeight: '800', color: '#FFFFFF', ...ON_PHOTO },
-  editPill: { height: 28, paddingHorizontal: 12, borderRadius: 14, justifyContent: 'center', marginLeft: 8 },
-  stepEdit: { marginTop: 10, marginLeft: 32, borderRadius: 14, borderWidth: 1, padding: 12, paddingTop: 4 },
-  editLbl: { fontSize: 12, fontWeight: '700', color: OB_MUTED, marginTop: 10, marginBottom: 6 },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  whenChip: { height: 30, paddingHorizontal: 11, borderRadius: 15, justifyContent: 'center' },
-  dayChip: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  whenText: { fontSize: 12.5, fontWeight: '700' },
-  kindChip: { height: 30, paddingHorizontal: 14, borderRadius: 15, borderWidth: 1.5, borderColor: '#D5D9E1', justifyContent: 'center' },
-  kindChipText: { fontSize: 13, fontWeight: '700', color: OB_INK },
-  mic: { width: 48, height: 48, borderRadius: 24, backgroundColor: FROST_INK[2], alignItems: 'center', justifyContent: 'center' },
   cta: { height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   ctaText: { fontSize: 17, fontWeight: '700' },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, height: 52 },
-  navPill: { height: 34, paddingHorizontal: 14, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.24)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)', justifyContent: 'center', alignSelf: 'flex-start' },
-  nav: { fontSize: 15, fontWeight: '700', color: '#FFFFFF' },
   stage: { width: OB_SW, height: 340, alignSelf: 'center' },
-  segFill: { position: 'absolute', left: 0, top: 0, bottom: 0, right: 0, backgroundColor: '#FFFFFF', borderRadius: 2 },
 });
 
 
@@ -3954,9 +3296,9 @@ function Sky() {
 }
 
 export {
-  Sky, OB_PAGES, OB_EXPLAIN_KEYS, OB_BLUE, OB_INK, OB_MUTED, ObCta, ObPop, ObReveal, ObGlow, ObIntroDemo,
+  Sky, OB_BLUE, OB_INK, OB_MUTED, ObCta, ObPop, ObReveal, ObGlow, ObIntroDemo, obK,
   C, LOOK, FONT, T, Over, ON_PHOTO, FROST_INK, PALETTE, SAND, backdrop, st, ob, pw, rgba,
-  setNow, isProject, dt, num, wd, longDate, shortDate, fmt, numberize, itemsOn, isDone, occurs, summary, toneOf, hm, td, hb, mk, D7, ALL,
+  setNow, NOW, WK, guess, fromAt, toAt, useLoop, STILL, readStill, Bits, Bump, Box, Sweep, Strike, Day, isProject, dt, num, wd, longDate, shortDate, fmt, numberize, itemsOn, isDone, occurs, ord, summary, toneOf, hm, td, hb, mk, D7, ALL,
   springNext, easeNext, useDir, Stagger, Header, Sheet, Toast, Dock, DOCK_H, DOCK_SPACE,
-  MyDay, GoalsTab, Rhythm, Notes, Profile, NewGoal, FocusSheet, ProfileSheet, NoteSheet, AmountSheet, ItemSheet, Onboard, ObPaywall, NO,
+  MyDay, GoalsTab, Rhythm, YourDay, DayCell, Notes, Profile, NewGoal, FocusSheet, ProfileSheet, NoteSheet, AmountSheet, ItemSheet, ObPaywall, NO,
 };

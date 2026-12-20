@@ -55,3 +55,5 @@ One line per commit, written by a git hook. Raw material for posts.
 - 2026-12-18 · `27e8f8b` — Remove the "Heading out now" notification button
 - 2026-12-18 · `8e63e47` — Plans fold-down cards, Rhythm dashboard, My Day timeline, tap fixes
 - 2026-12-18 · `c6de2ca` — Rhythm: How you did + Your day widgets, project pace, Still to do list
+- 2026-12-18 · `3d53866` — Rhythm: How you did + Your day widgets, project pace, Still to do list
+- 2026-12-18 · `79e7625` — Month: tappable dates, no more vanishing calendar; springy step scheduling

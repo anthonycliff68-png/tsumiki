@@ -3,10 +3,14 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StatusBar, View } from 'react-native';
 
-import { OB_EXPLAIN_KEYS, Onboard, setNow, Sky } from '@/frost/ui';
+import { Onboard } from '@/frost/onboard';
+import { setNow, Sky } from '@/frost/ui';
 import { todayNum } from '@/lib/frostDays';
+import { loadDraft, saveDraft } from '@/lib/onboardDraft';
+import type { Draft } from '@/lib/onboardSave';
 
 const SEEN = 'tsumiki.welcome.seen';
+const PAGES = ['welcome', 'pick', 'steps', 'when', 'tick', 'rhythm', 'dump', 'ready'];
 
 /**
  * The first run, and only the first run.
@@ -15,24 +19,24 @@ const SEEN = 'tsumiki.welcome.seen';
  * every time they sign out, so the screen is skipped once it has been seen.
  * The check happens before the first paint: a flash of onboarding you then
  * get yanked out of is worse than no onboarding.
+ *
+ * They plan one real goal or project here, before there is an account. Every
+ * answer is kept on the phone, so closing the app picks up where it was, and
+ * the onboarding after sign-in ends with that same plan at the paywall.
  */
 export default function WelcomeRoute() {
-  setNow(todayNum(Intl.DateTimeFormat().resolvedOptions().timeZone)); // the demo days read NOW
-  const [show, setShow] = useState<boolean | null>(null);
+  const today = todayNum(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  setNow(today); // the onboarding's days read NOW
+  const [start, setStart] = useState<{ draft: Draft | null } | null>(null);
 
   useEffect(() => {
     let alive = true;
-    void AsyncStorage.getItem(SEEN)
-      .then((seen) => {
-        if (!alive) return;
-        if (seen === 'yes') {
-          router.replace('/(auth)/sign-in');
-          return;
-        }
-        setShow(true);
-      })
+    void Promise.all([AsyncStorage.getItem(SEEN).catch(() => null), loadDraft(today)]).then(([seen, draft]) => {
+      if (!alive) return;
+      if (seen === 'yes') router.replace({ pathname: '/(auth)/sign-in', params: draft?.goal ? { first: '1' } : {} });
       // Unreadable storage should not block someone from signing up.
-      .catch(() => alive && setShow(true));
+      else setStart({ draft });
+    });
     return () => {
       alive = false;
     };
@@ -43,12 +47,11 @@ export default function WelcomeRoute() {
     router.replace({ pathname: '/(auth)/sign-in', params: firstTime ? { first: '1' } : {} });
   };
 
-  // Frost intro slides (the sim's first five pages); Next on the last one, or Skip, goes to sign-in.
   return (
     <View style={{ flex: 1 }}>
       <StatusBar barStyle="light-content" />
       <Sky />
-      {show === true && <Onboard pages={OB_EXPLAIN_KEYS} onDone={() => done(true)} />}
+      {start && <Onboard pages={PAGES} draft={start.draft} onDraft={saveDraft} onDone={() => done(true)} onSignIn={() => done(false)} />}
     </View>
   );
 }

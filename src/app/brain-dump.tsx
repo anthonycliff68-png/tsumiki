@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 
-import { C } from '@/frost/ui';
+import { C, TypeScroll } from '@/frost/ui';
 import { TimePickerSheet } from '@/components/TimePickerSheet';
 import { copy } from '@/copy';
 import {
@@ -29,9 +29,9 @@ import { formatTime } from '@/lib/times';
 // Frost: the white sheet, SF Pro, the one blue. Ponytail: local pieces, not shared, until a second screen wants them.
 function Screen({ children }: { color?: string; underDock?: boolean; children: React.ReactNode }) {
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: C.sheet }} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+    <TypeScroll style={{ flex: 1, backgroundColor: C.sheet }} contentContainerStyle={styles.page}>
       {children}
-    </ScrollView>
+    </TypeScroll>
   );
 }
 const Display = ({ children }: { size?: number; line?: number; children: React.ReactNode }) => <Text style={styles.display}>{children}</Text>;

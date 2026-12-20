@@ -1,12 +1,12 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, type TextInputProps, View } from 'react-native';
+import { KeyboardAvoidingView, Linking, Platform, Pressable, StatusBar, StyleSheet, Text, TextInput, type TextInputProps, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PRIVACY_URL, TERMS_URL } from '@/constants/brand';
 import { copy } from '@/copy';
-import { OB_BLUE, OB_INK, OB_MUTED, ObCta, ObGlow, ObIntroDemo, ObPop, Sky } from '@/frost/ui';
+import { OB_BLUE, OB_INK, OB_MUTED, ObCta, ObGlow, ObIntroDemo, ObPop, Sky, TypeScroll } from '@/frost/ui';
 import { useAuth } from '@/lib/auth';
 import {
   CODE_MAX,
@@ -217,7 +217,7 @@ export default function SignInScreen() {
       <Sky />
       <ObGlow color={OB_BLUE} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top }}>
+        <TypeScroll kav showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top }}>
           <View style={{ flex: 1, justifyContent: 'center', minHeight: typing ? 40 : 260 }}>{!typing && <ObIntroDemo small />}</View>
           <ObPop delay={150} from={80} style={[st.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 10 }]}>
             <View style={st.grabber} />
@@ -293,7 +293,7 @@ export default function SignInScreen() {
               By continuing you agree to the <Text style={st.fineLink} onPress={() => void Linking.openURL(TERMS_URL)}>Terms</Text> and <Text style={st.fineLink} onPress={() => void Linking.openURL(PRIVACY_URL)}>Privacy Policy</Text>.
             </Text>
           </ObPop>
-        </ScrollView>
+        </TypeScroll>
       </KeyboardAvoidingView>
     </View>
   );
